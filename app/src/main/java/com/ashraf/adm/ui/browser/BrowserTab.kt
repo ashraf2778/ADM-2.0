@@ -44,7 +44,7 @@ private const val BROWSER_HOME = "https://www.google.com"
 @Composable
 fun BrowserTab(
     initialUrl: String,
-    onQueueDownload: (String, String?) -> Unit,
+    onQueueDownload: (String, String?, String?, String?) -> Unit,
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -147,7 +147,12 @@ fun BrowserTab(
                             .substringAfterLast('.', "")
                             .lowercase()
                         if (extension in DOWNLOAD_EXTENSIONS) {
-                            queueCallback(uri.toString(), URLUtil.guessFileName(uri.toString(), null, null))
+                            queueCallback(
+                                uri.toString(),
+                                URLUtil.guessFileName(uri.toString(), null, null),
+                                CookieManager.getInstance().getCookie(uri.toString()),
+                                view?.url
+                            )
                             return true
                         }
                         return false
@@ -200,7 +205,12 @@ fun BrowserTab(
                 if (url.isNullOrBlank() || (!url.startsWith("https://") && !url.startsWith("http://"))) {
                     messageCallback("The website did not provide a downloadable HTTP file.")
                 } else {
-                    queueCallback(url, URLUtil.guessFileName(url, disposition, mimeType))
+                    queueCallback(
+                        url,
+                        URLUtil.guessFileName(url, disposition, mimeType),
+                        CookieManager.getInstance().getCookie(url),
+                        webView?.url
+                    )
                     messageCallback("Download link sent to ADM queue.")
                 }
             })
