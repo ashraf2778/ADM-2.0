@@ -22,6 +22,7 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -216,6 +217,78 @@ class SegmentTransferEngineTest {
         assertEquals(2, requests.size)
         assertTrue(requests.any { it.getHeader("Range") == null })
         assertFalse(requests.any { it.getHeader("Range")?.startsWith("bytes=0-") == true && it.getHeader("Range") != "bytes=0-0" })
+    }
+
+    @Test
+    fun interruptedResponseKeepsDurableCheckpointAndResumesAfterEngineRecreation() = runBlocking {
+        val payload = "abcdefghij".repeat(60_000)
+        val checkpointBytes = 256 * 1024
+        val segmentRequestCount = AtomicInteger(0)
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (val range = request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/600000", "a")
+                    "bytes=0-599999" -> {
+                        if (segmentRequestCount.incrementAndGet() == 1) {
+                            MockResponse()
+                                .setResponseCode(206)
+                                .setHeader("Content-Range", "bytes 0-599999/600000")
+                                .setHeader("ETag", "\\"v1\\"")
+                                .setBody(payload.substring(0, 300_000))
+                                .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+                        } else {
+                            MockResponse().setResponseCode(500)
+                        }
+                    }
+                    "bytes=${checkpointBytes}-599999" -> partial(
+                        "bytes ${checkpointBytes}-599999/600000",
+                        payload.substring(checkpointBytes)
+                    )
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        try {
+            engine.download(download(), requestedConnections = 1)
+            throw AssertionError("The deliberately interrupted response should fail")
+        } catch (error: java.io.IOException) {
+            assertTrue(error.message.orEmpty().contains("Incomplete download response"))
+        }
+
+        val savedPart = rows.single()
+        assertEquals(checkpointBytes.toLong(), savedPart.downloadedBytes)
+        assertFalse(savedPart.isCompleted)
+        assertTrue(
+            storage.getStagingFile(savedPart.tempFileName).length() >=
+                savedPart.downloadedBytes
+        )
+
+        // A fresh engine instance simulates process recreation while Room and
+        // the app's staging directory retain the last durable checkpoint.
+        val restartedClient = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        val restartedEngine = SegmentTransferEngine(
+            dao = dao,
+            inspector = HttpResourceInspector(restartedClient),
+            storage = storage,
+            client = restartedClient
+        )
+
+        val result = restartedEngine.download(download(), requestedConnections = 1)
+
+        assertArrayEquals(payload.toByteArray(), result.readBytes())
+        val requests = (0 until server.requestCount).map { server.takeRequest() }
+        assertTrue(
+            requests.any {
+                it.getHeader("Range") == "bytes=${checkpointBytes}-599999" &&
+                    it.getHeader("If-Range") == "\\"v1\\""
+            }
+        )
     }
 
     @Test
