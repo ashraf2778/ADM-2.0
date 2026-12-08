@@ -81,6 +81,12 @@ class SegmentTransferEngineTest {
             }
         }
         coEvery { dao.updateDownload(any()) } returns Unit
+        coEvery {
+            dao.updateDownloadMetadata(
+                any(), any(), any(), any(), any(),
+                any(), any(), any(), any()
+            )
+        } returns 1
         coEvery { dao.updateProgress(any(), any(), any(), any()) } returns Unit
         coEvery { dao.updateStatus(any(), any(), any()) } returns Unit
 
@@ -120,7 +126,12 @@ class SegmentTransferEngineTest {
 
         assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
         assertEquals(3, server.requestCount)
-        coVerify { dao.updateStatus(DOWNLOAD_ID, DownloadEntity.STATUS_COMPLETED, any()) }
+        coVerify(atLeast = 1) {
+            dao.updateDownloadMetadata(
+                DOWNLOAD_ID, 10L, true, "\"v1\"", null, null,
+                "application/octet-stream", 2, any()
+            )
+        }
     }
 
     @Test
