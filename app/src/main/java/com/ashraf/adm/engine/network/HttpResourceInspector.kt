@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+private data class OriginalHostTag(val host: String)
+
 /**
  * Inspects a remote resource without blocking a coroutine thread.
  * Cancelling [inspect] cancels the underlying OkHttp call as well.
@@ -28,6 +30,7 @@ class HttpResourceInspector(
 
         val request = Request.Builder()
             .url(parsedUrl)
+            .tag(OriginalHostTag::class.java, OriginalHostTag(parsedUrl.host))
             .header("Range", "bytes=0-0")
             .header("Accept-Encoding", "identity")
             .apply {
@@ -37,7 +40,21 @@ class HttpResourceInspector(
             .get()
             .build()
 
-        return client.newCall(request).awaitResponse().use { response ->
+        val safeClient = client.newBuilder()
+            .addNetworkInterceptor { chain ->
+                val originalHost = chain.request().tag(OriginalHostTag::class.java)?.host
+                val outgoing = if (originalHost != null &&
+                    !chain.request().url.host.equals(originalHost, ignoreCase = true)
+                ) {
+                    chain.request().newBuilder().removeHeader("Cookie").build()
+                } else {
+                    chain.request()
+                }
+                chain.proceed(outgoing)
+            }
+            .build()
+
+        return safeClient.newCall(request).awaitResponse().use { response ->
             val code = response.code
             if (code != 206 && code != 200 && code != 416) {
                 throw HttpStatusException(code)
