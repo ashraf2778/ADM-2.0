@@ -409,6 +409,7 @@ class SegmentTransferEngine(
                 val buffer = ByteArray(64 * 1024)
                 var downloaded = offset
                 var pendingCheckpoint = 0L
+                var lastCheckpointAtNanos = System.nanoTime()
 
                 while (true) {
                     currentCoroutineContext().ensureActive()
@@ -423,12 +424,16 @@ class SegmentTransferEngine(
                         throw IOException("Segment received too many bytes")
                     }
 
-                    if (pendingCheckpoint >= CHECKPOINT_BYTES) {
+                    val checkpointDueByTime =
+                        pendingCheckpoint > 0L &&
+                            System.nanoTime() - lastCheckpointAtNanos >= CHECKPOINT_INTERVAL_NANOS
+                    if (pendingCheckpoint >= CHECKPOINT_BYTES || checkpointDueByTime) {
                         stream.flush()
                         stream.fd.sync()
                         dao.updatePartProgress(originalPart.id, downloaded, false)
                         updateOverallProgress(download.id, info.totalBytes)
                         pendingCheckpoint = 0L
+                        lastCheckpointAtNanos = System.nanoTime()
                     }
                 }
 
@@ -663,6 +668,7 @@ class SegmentTransferEngine(
 
     companion object {
         private const val CHECKPOINT_BYTES = 256L * 1024L
+        private const val CHECKPOINT_INTERVAL_NANOS = 500_000_000L
         private val CONTENT_RANGE_REGEX =
             Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
 
