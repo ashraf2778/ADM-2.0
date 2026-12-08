@@ -79,28 +79,40 @@ class DownloadController(
         return downloadId
     }
 
+    suspend fun isDownloadRunning(downloadId: Long): Boolean {
+        return repository.getDownload(downloadId)?.status ==
+            DownloadEntity.STATUS_DOWNLOADING
+    }
+
     suspend fun acquireNextDownload(): DownloadEntity? {
         check(initialized) {
             "DownloadController must be initialized first"
         }
 
-        val downloadId = scheduler.acquireNext() ?: return null
+        while (true) {
+            val downloadId = scheduler.acquireNext() ?: return null
+            val download = repository.getDownload(downloadId)
 
-        val download = repository.getDownload(downloadId)
+            if (download == null ||
+                download.status != DownloadEntity.STATUS_QUEUED
+            ) {
+                scheduler.complete(downloadId)
+                continue
+            }
 
-        if (download == null) {
-            scheduler.complete(downloadId)
-            return null
+            if (!repository.claimQueuedDownload(downloadId)) {
+                scheduler.complete(downloadId)
+                continue
+            }
+
+            return download.copy(
+                status = DownloadEntity.STATUS_DOWNLOADING
+            )
         }
+    }
 
-        repository.updateStatus(
-            downloadId,
-            DownloadEntity.STATUS_DOWNLOADING
-        )
-
-        return download.copy(
-            status = DownloadEntity.STATUS_DOWNLOADING
-        )
+    suspend fun releaseDownloadSlot(downloadId: Long) {
+        scheduler.complete(downloadId)
     }
 
     suspend fun finishDownload(
@@ -170,9 +182,48 @@ class DownloadController(
         return true
     }
 
-    suspend fun cancelDownload(downloadId: Long) {
-        scheduler.remove(downloadId)
+    suspend fun pauseDownload(downloadId: Long) {
+        val job = ActiveDownloadRegistry.requestStop(
+            downloadId,
+            DownloadEntity.STATUS_PAUSED
+        )
 
+        if (job != null) {
+            job.cancel(
+                kotlinx.coroutines.CancellationException("Download paused by user")
+            )
+            return
+        }
+
+        scheduler.remove(downloadId)
+        val download = repository.getDownload(downloadId) ?: return
+
+        if (download.status == DownloadEntity.STATUS_QUEUED ||
+            download.status == DownloadEntity.STATUS_DOWNLOADING
+        ) {
+            repository.updateDownload(
+                download.copy(
+                    status = DownloadEntity.STATUS_PAUSED,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun cancelDownload(downloadId: Long) {
+        val job = ActiveDownloadRegistry.requestStop(
+            downloadId,
+            DownloadEntity.STATUS_CANCELLED
+        )
+
+        if (job != null) {
+            job.cancel(
+                kotlinx.coroutines.CancellationException("Download cancelled by user")
+            )
+            return
+        }
+
+        scheduler.remove(downloadId)
         val download = repository.getDownload(downloadId) ?: return
 
         repository.updateDownload(

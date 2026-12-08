@@ -1,12 +1,23 @@
 package com.ashraf.adm
 
 import android.os.Bundle
+import com.ashraf.adm.worker.DownloadWorkScheduler
+import com.ashraf.adm.controller.ActiveDownloadRegistry
+import kotlinx.coroutines.CancellationException
+import com.ashraf.adm.data.repository.DownloadRepository
+import com.ashraf.adm.data.entity.DownloadEntity
+import com.ashraf.adm.data.database.DownloadDatabaseProvider
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +43,7 @@ private val Green = Color(0xFF36D69A)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DownloadWorkScheduler.enqueue(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -50,12 +62,72 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AdmHomeScreen() {
+    val downloadContext = LocalContext.current
+    val downloadScope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
+
+    val downloadDao = remember(downloadContext) {
+        DownloadDatabaseProvider.getDatabase(downloadContext).downloadDao()
+    }
+    val downloads by downloadDao.observeAllDownloads()
+        .collectAsState(initial = emptyList())
+
+    val visibleDownloads = remember(downloads, selectedFilter) {
+        when (selectedFilter) {
+            "Queued" -> downloads.filter { it.status == DownloadEntity.STATUS_QUEUED }
+            "Downloading" -> downloads.filter { it.status == DownloadEntity.STATUS_DOWNLOADING }
+            "Completed" -> downloads.filter { it.status == DownloadEntity.STATUS_COMPLETED }
+            "Failed" -> downloads.filter { it.status == DownloadEntity.STATUS_FAILED }
+            "Paused" -> downloads.filter { it.status == DownloadEntity.STATUS_PAUSED }
+            else -> downloads
+        }
+    }
     var selectedTab by remember { mutableStateOf("Downloads") }
     var message by remember { mutableStateOf<String?>(null) }
 
-    val filters = listOf("All", "Downloading", "Completed")
+
+    fun pauseItem(id: Long) {
+        downloadScope.launch {
+            val job = ActiveDownloadRegistry.requestStop(
+                id, DownloadEntity.STATUS_PAUSED
+            )
+            job?.cancel(CancellationException("Paused by user"))
+            downloadDao.updateStatus(id, DownloadEntity.STATUS_PAUSED)
+            DownloadWorkScheduler.enqueue(downloadContext)
+        }
+    }
+
+    fun resumeItem(id: Long) {
+        downloadScope.launch {
+            downloadDao.updateStatusAndClearError(
+                id, DownloadEntity.STATUS_QUEUED
+            )
+            DownloadWorkScheduler.enqueue(downloadContext)
+        }
+    }
+
+    fun retryItem(id: Long) {
+        downloadScope.launch {
+            downloadDao.updateStatusAndClearError(
+                id, DownloadEntity.STATUS_QUEUED
+            )
+            DownloadWorkScheduler.enqueue(downloadContext)
+        }
+    }
+
+    fun cancelItem(id: Long) {
+        downloadScope.launch {
+            val job = ActiveDownloadRegistry.requestStop(
+                id, DownloadEntity.STATUS_CANCELLED
+            )
+            job?.cancel(CancellationException("Cancelled by user"))
+            downloadDao.updateStatus(id, DownloadEntity.STATUS_CANCELLED)
+            DownloadWorkScheduler.enqueue(downloadContext)
+        }
+    }
+
+    val filters = listOf("All", "Queued", "Downloading", "Completed", "Failed", "Paused")
 
     Scaffold(
         containerColor = Background,
@@ -165,14 +237,18 @@ private fun AdmHomeScreen() {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SummaryCard(
                     title = "ACTIVE",
-                    value = "0",
-                    detail = "No active downloads",
+                    value = downloads.count {
+                        it.status == DownloadEntity.STATUS_DOWNLOADING
+                    }.toString(),
+                    detail = "Currently downloading",
                     modifier = Modifier.weight(1f),
                     accent = Accent
                 )
                 SummaryCard(
                     title = "IN QUEUE",
-                    value = "0",
+                    value = downloads.count {
+                        it.status == DownloadEntity.STATUS_QUEUED
+                    }.toString(),
                     detail = "Waiting to start",
                     modifier = Modifier.weight(1f),
                     accent = Green
@@ -230,13 +306,48 @@ private fun AdmHomeScreen() {
 
             Button(
                 onClick = {
-                    message = when {
-                        url.isBlank() -> "Please enter a download URL"
-                        !url.trim().startsWith("http://") &&
-                            !url.trim().startsWith("https://") ->
-                            "Please enter a valid HTTP or HTTPS URL"
-                        else ->
-                            "Download engine will be connected in the next step"
+                    val cleanUrl = url.trim()
+
+                    when {
+                        cleanUrl.isBlank() -> {
+                            message = "Please enter a download URL"
+                        }
+
+                        !cleanUrl.startsWith("http://") &&
+                            !cleanUrl.startsWith("https://") -> {
+                            message = "Please enter a valid HTTP or HTTPS URL"
+                        }
+
+                        else -> {
+                            downloadScope.launch {
+                                try {
+                                    val dao = DownloadDatabaseProvider
+                                        .getDatabase(downloadContext)
+                                        .downloadDao()
+
+                                    val repository = DownloadRepository(dao)
+
+                                    val fileName = Uri.parse(cleanUrl)
+                                        .lastPathSegment
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "download_${System.currentTimeMillis()}"
+
+                                    val downloadId = repository.addDownload(
+                                        DownloadEntity(
+                                            url = cleanUrl,
+                                            fileName = fileName
+                                        )
+                                    )
+
+                                    DownloadWorkScheduler.enqueue(downloadContext)
+
+                                    message = "Download #$downloadId added to queue"
+                                    url = ""
+                                } catch (error: Exception) {
+                                    message = "Could not queue download: ${error.message}"
+                                }
+                            }
+                        }
                     }
                 },
                 modifier = Modifier
@@ -276,7 +387,11 @@ private fun AdmHomeScreen() {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                Text("0 files", color = Muted, fontSize = 12.sp)
+                Text(
+                    "${downloads.size} ${if (downloads.size == 1) "file" else "files"}",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
             }
 
             Spacer(Modifier.height(12.dp))
@@ -304,53 +419,216 @@ private fun AdmHomeScreen() {
 
             Spacer(Modifier.height(12.dp))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(Panel, RoundedCornerShape(18.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(24.dp)
+            if (visibleDownloads.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(Panel, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(76.dp)
-                            .background(
-                                Accent.copy(alpha = 0.13f),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(24.dp)
                     ) {
-                        Text("↓", color = Accent, fontSize = 38.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .background(Accent.copy(alpha = 0.13f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("↓", color = Accent, fontSize = 38.sp)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            if (downloads.isEmpty()) "No downloads yet"
+                            else "No ${selectedFilter.lowercase()} downloads",
+                            color = White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            if (downloads.isEmpty())
+                                "Paste a link above to add your first download."
+                            else
+                                "Downloads matching this filter will appear here.",
+                            color = Muted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 20.sp
+                        )
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        "No downloads yet",
-                        color = White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    Spacer(Modifier.height(7.dp))
-
-                    Text(
-                        "Your downloaded files will appear here.\nPaste a link above to get started.",
-                        color = Muted,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 20.sp
-                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(
+                        items = visibleDownloads,
+                        key = { it.id }
+                    ) { download ->
+                        DownloadListItem(
+                            download = download,
+                            onPause = { pauseItem(download.id) },
+                            onResume = { resumeItem(download.id) },
+                            onRetry = { retryItem(download.id) },
+                            onCancel = { cancelItem(download.id) }
+                        )
+                    }
                 }
             }
-
             Spacer(Modifier.height(14.dp))
         }
     }
+}
+
+@Composable
+private fun DownloadListItem(
+    download: DownloadEntity,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val progress = if (download.totalBytes > 0L) {
+        (download.downloadedBytes.toFloat() / download.totalBytes.toFloat())
+            .coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val statusLabel = download.status.lowercase()
+        .replaceFirstChar { it.uppercase() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Panel, RoundedCornerShape(14.dp))
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    download.fileName,
+                    color = White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    statusLabel,
+                    color = when (download.status) {
+                        DownloadEntity.STATUS_COMPLETED -> Green
+                        DownloadEntity.STATUS_FAILED -> Color(0xFFFF7777)
+                        DownloadEntity.STATUS_DOWNLOADING -> Accent
+                        else -> Muted
+                    },
+                    fontSize = 11.sp
+                )
+            }
+            Text(
+                if (download.totalBytes > 0L) "${(progress * 100).toInt()}%" else "—",
+                color = White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .background(PanelLight, RoundedCornerShape(5.dp))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .height(5.dp)
+                    .background(Accent, RoundedCornerShape(5.dp))
+            )
+        }
+
+        Spacer(Modifier.height(7.dp))
+        Text(
+            if (download.totalBytes > 0L) {
+                "${formatDownloadBytes(download.downloadedBytes)} / ${formatDownloadBytes(download.totalBytes)}"
+            } else {
+                "${formatDownloadBytes(download.downloadedBytes)} downloaded"
+            },
+            color = Muted,
+            fontSize = 11.sp
+        )
+
+        download.errorMessage?.takeIf { it.isNotBlank() }?.let { error ->
+            Spacer(Modifier.height(5.dp))
+            Text(
+                error,
+                color = Color(0xFFFF7777),
+                fontSize = 11.sp,
+                maxLines = 2
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (download.status) {
+                DownloadEntity.STATUS_QUEUED,
+                DownloadEntity.STATUS_DOWNLOADING -> {
+                    OutlinedButton(
+                        onClick = onPause,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Pause") }
+                }
+                DownloadEntity.STATUS_PAUSED -> {
+                    Button(
+                        onClick = onResume,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Resume") }
+                }
+                DownloadEntity.STATUS_FAILED -> {
+                    Button(
+                        onClick = onRetry,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Retry") }
+                }
+            }
+
+            if (download.status != DownloadEntity.STATUS_COMPLETED &&
+                download.status != DownloadEntity.STATUS_CANCELLED
+            ) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f)
+                ) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+private fun formatDownloadBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var index = -1
+    do {
+        value /= 1024.0
+        index++
+    } while (value >= 1024.0 && index < units.lastIndex)
+
+    return String.format(java.util.Locale.US, "%.1f %s", value, units[index])
 }
 
 @Composable

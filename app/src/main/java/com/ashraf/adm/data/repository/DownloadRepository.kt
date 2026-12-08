@@ -51,6 +51,14 @@ class DownloadRepository(
         dao.updateStatus(id, status)
     }
 
+    suspend fun claimQueuedDownload(id: Long): Boolean {
+        return dao.claimQueuedDownload(id) == 1
+    }
+
+    suspend fun updateStatusAndClearError(id: Long, status: String) {
+        dao.updateStatusAndClearError(id, status)
+    }
+
     suspend fun updateProgress(
         id: Long,
         downloadedBytes: Long,

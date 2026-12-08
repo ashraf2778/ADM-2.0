@@ -42,6 +42,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     val composeBom = platform("androidx.compose:compose-bom:2025.08.00")
 
     implementation(composeBom)

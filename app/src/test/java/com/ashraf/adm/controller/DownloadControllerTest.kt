@@ -60,7 +60,11 @@ class DownloadControllerTest {
         coEvery { repository.getDownload(1) } returns queued
         coEvery {
             repository.getDownload(2)
-        } returns downloading
+        } returns downloading.copy(status = DownloadEntity.STATUS_QUEUED)
+
+        coEvery {
+            repository.claimQueuedDownload(any())
+        } returns true
 
         val controller = DownloadController(
             repository,
