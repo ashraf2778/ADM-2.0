@@ -57,6 +57,8 @@ class DownloadQueueWorker(
             val repository = DownloadRepository(dao)
             val settingsStore = DownloadSettingsStore(applicationContext)
             val scheduler = DownloadScheduler()
+            val directories = StorageDirectories.create(applicationContext)
+            val storage = DownloadStorage(StorageResolver(directories))
 
             val workerScope =
                 CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -71,8 +73,6 @@ class DownloadQueueWorker(
             )
             controller = activeController
 
-            val directories = StorageDirectories.create(applicationContext)
-            val storage = DownloadStorage(StorageResolver(directories))
             val engine = SegmentTransferEngine(
                 dao = dao,
                 inspector = HttpResourceInspector(),
