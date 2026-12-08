@@ -618,14 +618,14 @@ class SegmentTransferEngineTest {
                     return MockResponse()
                         .setResponseCode(206)
                         .setHeader("Content-Range", "bytes 0-299999/600000")
-                        .setHeader("ETag", "\\"v1\\"")
+                        .setHeader("ETag", "\"v1\"")
                         .setBody(firstPart.substring(0, 270_000))
                 }
 
                 return MockResponse()
                     .setResponseCode(206)
                     .setHeader("Content-Range", "bytes $start-$end/600000")
-                    .setHeader("ETag", "\\"v1\\"")
+                    .setHeader("ETag", "\"v1\"")
                     .setBody(payload.substring(start, end + 1))
             }
         }
@@ -642,7 +642,7 @@ class SegmentTransferEngineTest {
         )
         coVerify(atLeast = 1) {
             dao.updateDownloadMetadata(
-                DOWNLOAD_ID, 600_000L, true, "\\"v1\\"", null,
+                DOWNLOAD_ID, 600_000L, true, "\"v1\"", null,
                 any(), any(), 1, any()
             )
         }
