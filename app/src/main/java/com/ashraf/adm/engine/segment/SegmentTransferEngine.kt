@@ -61,7 +61,7 @@ class SegmentTransferEngine(
                 return@withContext alreadyPublished
             }
 
-            val inspected = inspector.inspect(download.url)
+            val inspected = inspector.inspect(download.url, download.requestCookie, download.requestReferer)
             validateResource(download, inspected)
 
             // Parallel ranges are safe only when the server supplies a validator
@@ -133,7 +133,7 @@ class SegmentTransferEngine(
             } catch (_: RangeNotHonoredException) {
                 // A server can change behavior after the probe. Re-inspect before
                 // restarting as one full response, so a changed resource is rejected.
-                val refreshed = inspector.inspect(download.url)
+                val refreshed = inspector.inspect(download.url, download.requestCookie, download.requestReferer)
                 validateSameSnapshot(info, refreshed)
                 info = refreshed.copy(supportsRange = false)
                 activeDownload = activeDownload.copy(
@@ -184,7 +184,7 @@ class SegmentTransferEngine(
                     throw error
                 }
 
-                val refreshed = inspector.inspect(download.url)
+                val refreshed = inspector.inspect(download.url, download.requestCookie, download.requestReferer)
                 validateSameSnapshot(info, refreshed)
 
                 activeDownload = activeDownload.copy(
@@ -406,6 +406,10 @@ class SegmentTransferEngine(
         val requestBuilder = Request.Builder()
             .url(info.finalUrl)
             .header("Accept-Encoding", "identity")
+            .apply {
+                download.requestCookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) }
+                download.requestReferer?.takeIf { it.isNotBlank() }?.let { header("Referer", it) }
+            }
             .get()
 
         if (rangeEnabled) {
