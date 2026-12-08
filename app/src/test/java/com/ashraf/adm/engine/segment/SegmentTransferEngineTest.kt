@@ -196,6 +196,51 @@ class SegmentTransferEngineTest {
     }
 
     @Test
+    fun resumeRestartsCleanlyWhenServerIgnoresRangeWithFullResponse() = runBlocking {
+        val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
+        storage.openStagingOutput(partFileName).use { it.write("abc".toByteArray()) }
+        rows += DownloadPartEntity(
+            id = 95L, downloadId = DOWNLOAD_ID, partIndex = 0,
+            startByte = 0L, endByte = 9L, downloadedBytes = 3L,
+            tempFileName = partFileName, isCompleted = false
+        )
+
+        val probeCount = AtomicInteger(0)
+        val resumedRangeCount = AtomicInteger(0)
+        val fullRestartCount = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> {
+                        probeCount.incrementAndGet()
+                        partial("bytes 0-0/10", "a")
+                    }
+                    "bytes=3-9" -> {
+                        resumedRangeCount.incrementAndGet()
+                        full("abcdefghij")
+                    }
+                    null -> {
+                        fullRestartCount.incrementAndGet()
+                        full("abcdefghij")
+                    }
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 1)
+
+        assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
+        assertEquals(2, probeCount.get())
+        assertEquals(1, resumedRangeCount.get())
+        assertEquals(1, fullRestartCount.get())
+        assertEquals(1, rows.size)
+        assertEquals(10L, rows.single().downloadedBytes)
+        assertTrue(rows.single().isCompleted)
+        coVerify(atLeast = 1) { dao.resetDownloadParts(DOWNLOAD_ID, any()) }
+    }
+
+    @Test
     fun resumeTruncatesUncheckpointedTailBeforeAppending() = runBlocking {
         val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
 
