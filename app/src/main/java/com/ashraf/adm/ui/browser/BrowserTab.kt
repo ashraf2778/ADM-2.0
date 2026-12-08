@@ -87,6 +87,15 @@ fun BrowserTab(
         }
     }
 
+    LaunchedEffect(initialUrl, webView) {
+        val target = initialUrl.trim()
+        if (target.isNotBlank()) {
+            val normalized = if (target.startsWith("http://") || target.startsWith("https://")) target else "https://$target"
+            address = normalized
+            webView.loadUrl(normalized)
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().background(BrowserBackground).padding(12.dp)
     ) {
