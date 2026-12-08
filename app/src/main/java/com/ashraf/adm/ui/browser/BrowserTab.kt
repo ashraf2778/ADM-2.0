@@ -48,6 +48,21 @@ fun BrowserTab(
                 }
             }
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?
+                ): Boolean {
+                    val target = request?.url?.toString().orEmpty()
+                    val path = request?.url?.lastPathSegment.orEmpty().lowercase()
+                    val downloadable = path.substringAfterLast('.', "")
+                        .let { it in setOf("mp4", "m4v", "mkv", "mp3", "m4a", "zip", "rar", "7z", "pdf", "apk", "jpg", "jpeg", "png", "gif", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "bin") }
+                    if (downloadable && (target.startsWith("https://") || target.startsWith("http://"))) {
+                        queueCallback(target, URLUtil.guessFileName(target, null, null))
+                        return true
+                    }
+                    return false
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     address = url.orEmpty()
                     canGoBack = view?.canGoBack() == true
