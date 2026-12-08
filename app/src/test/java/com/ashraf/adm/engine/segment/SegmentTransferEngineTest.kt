@@ -552,7 +552,7 @@ class SegmentTransferEngineTest {
                             MockResponse()
                                 .setResponseCode(206)
                                 .setHeader("Content-Range", "bytes 0-599999/600000")
-                                .setHeader("ETag", "\\\"v1\\\"")
+                                .setHeader("ETag", "\"v1\"")
                                 .setBody(payload.substring(0, 300_000))
                                 .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
                         } else {
@@ -560,7 +560,7 @@ class SegmentTransferEngineTest {
                         }
                     }
                     else -> {
-                        val match = Regex("bytes=(\\\\d+)-599999").matchEntire(
+                        val match = Regex("bytes=(\\d+)-599999").matchEntire(
                             request.getHeader("Range").orEmpty()
                         )
                         if (match != null && segmentRequestCount.get() == 1) {
@@ -574,7 +574,7 @@ class SegmentTransferEngineTest {
                     else -> MockResponse()
                         .setResponseCode(206)
                         .setHeader("Content-Range", "bytes 0-9/10")
-                        .setHeader("ETag", "\"v1\"")
+                                .setHeader("ETag", "\"v1\"")
                         .setBody("abcdefghij")
                         .setBodyDelay(5, TimeUnit.SECONDS)
                 }
