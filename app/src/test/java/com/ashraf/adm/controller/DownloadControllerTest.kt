@@ -99,6 +99,9 @@ class DownloadControllerTest {
         coEvery {
             repository.getDownloadsByStatuses(any())
         } returns emptyList()
+        coEvery {
+            repository.recoverInterruptedDownloads()
+        } returns 0
 
         coEvery {
             repository.addDownload(capture(savedDownload))
@@ -150,6 +153,9 @@ class DownloadControllerTest {
             repository.getDownloadsByStatuses(any())
         } returns emptyList()
         coEvery {
+            repository.recoverInterruptedDownloads()
+        } returns 0
+        coEvery {
             repository.requeueDownload(7, DownloadEntity.STATUS_PAUSED)
         } returns true
 
@@ -185,6 +191,9 @@ class DownloadControllerTest {
         coEvery {
             repository.getDownloadsByStatuses(any())
         } returns emptyList()
+        coEvery {
+            repository.recoverInterruptedDownloads()
+        } returns 0
         coEvery {
             repository.requeueDownload(8, DownloadEntity.STATUS_FAILED)
         } returns true
