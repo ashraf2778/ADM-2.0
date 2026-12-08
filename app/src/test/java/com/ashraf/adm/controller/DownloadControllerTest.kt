@@ -216,4 +216,96 @@ class DownloadControllerTest {
 
         controller.close()
     }
+
+    @Test
+    fun pauseCancelAndDeleteRemoveInactiveDownloadsFromQueue() = runTest {
+        val repository = mockk<DownloadRepository>()
+        val scheduler = DownloadScheduler()
+        val settingsStore = createSettingsStore()
+
+        coEvery {
+            repository.getDownloadsByStatuses(any())
+        } returns emptyList()
+        coEvery {
+            repository.recoverInterruptedDownloads()
+        } returns 0
+        coEvery { repository.pauseIfPending(11) } returns true
+        coEvery { repository.cancelIfPending(12) } returns true
+        coEvery { repository.cancelIfPending(13) } returns true
+        coEvery { repository.deleteDownload(13) } returns Unit
+
+        val controller = DownloadController(
+            repository,
+            scheduler,
+            settingsStore,
+            backgroundScope
+        )
+        controller.initialize()
+
+        scheduler.enqueue(11)
+        scheduler.enqueue(12)
+        scheduler.enqueue(13)
+
+        controller.pauseDownload(11)
+        controller.cancelDownload(12)
+        controller.deleteDownload(13)
+
+        assertEquals(0, scheduler.getQueuedCount())
+        coVerify(exactly = 1) { repository.pauseIfPending(11) }
+        coVerify(exactly = 1) { repository.cancelIfPending(12) }
+        coVerify(exactly = 1) { repository.cancelIfPending(13) }
+        coVerify(exactly = 1) { repository.deleteDownload(13) }
+
+        controller.close()
+    }
+
+    @Test
+    fun pauseAndCancelActiveDownloadsRequestCancellationWithoutEarlyDatabaseTransition() = runTest {
+        val repository = mockk<DownloadRepository>()
+        val scheduler = DownloadScheduler()
+        val settingsStore = createSettingsStore()
+
+        coEvery {
+            repository.getDownloadsByStatuses(any())
+        } returns emptyList()
+        coEvery {
+            repository.recoverInterruptedDownloads()
+        } returns 0
+
+        val controller = DownloadController(
+            repository,
+            scheduler,
+            settingsStore,
+            backgroundScope
+        )
+        controller.initialize()
+
+        val pauseJob = kotlinx.coroutines.Job()
+        val cancelJob = kotlinx.coroutines.Job()
+        ActiveDownloadRegistry.register(21, pauseJob)
+        ActiveDownloadRegistry.register(22, cancelJob)
+
+        try {
+            controller.pauseDownload(21)
+            controller.cancelDownload(22)
+
+            assertTrue(pauseJob.isCancelled)
+            assertTrue(cancelJob.isCancelled)
+            assertEquals(
+                DownloadEntity.STATUS_PAUSED,
+                ActiveDownloadRegistry.consumeStopStatus(21)
+            )
+            assertEquals(
+                DownloadEntity.STATUS_CANCELLED,
+                ActiveDownloadRegistry.consumeStopStatus(22)
+            )
+            coVerify(exactly = 0) { repository.pauseIfPending(21) }
+            coVerify(exactly = 0) { repository.cancelIfPending(22) }
+        } finally {
+            ActiveDownloadRegistry.unregister(21, pauseJob)
+            ActiveDownloadRegistry.unregister(22, cancelJob)
+            controller.close()
+        }
+    }
+
 }
