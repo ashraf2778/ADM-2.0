@@ -599,12 +599,10 @@ class SegmentTransferEngineTest {
         val secondPart = "B".repeat(300_000)
         val payload = firstPart + secondPart
         val firstPartAttempts = AtomicInteger(0)
-        val requestedRanges = java.util.Collections.synchronizedList(mutableListOf<String?>())
 
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val range = request.getHeader("Range")
-                requestedRanges += range
                 if (range == "bytes=0-0") {
                     return partial("bytes 0-0/600000", "A")
                 }
@@ -635,14 +633,9 @@ class SegmentTransferEngineTest {
         val result = engine.download(download(), requestedConnections = 2)
 
         assertArrayEquals(payload.toByteArray(), result.readBytes())
-        assertEquals(
-            "Unexpected persisted part checkpoints: $rows; requests=$requestedRanges",
-            600_000L,
-            rows.sumOf { it.downloadedBytes }
-        )
-        assertTrue("Incomplete persisted parts: $rows", rows.all { it.isCompleted })
+        assertEquals(600_000L, rows.sumOf { it.downloadedBytes })
+        assertTrue(rows.all { it.isCompleted })
         assertTrue(
-            "Unexpected Range request sequence: $requestedRanges",
             (0 until server.requestCount)
                 .map { server.takeRequest() }
                 .any { it.getHeader("Range") == "bytes=262144-299999" }
