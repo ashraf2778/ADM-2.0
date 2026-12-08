@@ -282,6 +282,7 @@ class SegmentTransferEngineTest {
         val result = restartedEngine.download(download(), requestedConnections = 1)
 
         assertArrayEquals(payload.toByteArray(), result.readBytes())
+        assertEquals(4, server.requestCount)
         val requests = (0 until server.requestCount).map { server.takeRequest() }
         assertTrue(
             requests.any {
