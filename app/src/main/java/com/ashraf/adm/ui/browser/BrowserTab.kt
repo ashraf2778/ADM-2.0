@@ -224,8 +224,8 @@ fun BrowserTab(
     }
 
     LaunchedEffect(initialUrl, webView) {
-        if (initialUrl.isNotBlank() && initialUrl != webView.url) {
-            val target = normalizeAddress(initialUrl)
+        val target = if (initialUrl.isBlank()) BROWSER_HOME else normalizeAddress(initialUrl)
+        if (target != webView.url) {
             address = target
             webView.loadUrl(target)
         }
