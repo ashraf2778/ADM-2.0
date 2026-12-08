@@ -12,7 +12,7 @@ import androidx.room.RoomDatabase
         DownloadEntity::class,
         DownloadPartEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class DownloadDatabase : RoomDatabase() {
