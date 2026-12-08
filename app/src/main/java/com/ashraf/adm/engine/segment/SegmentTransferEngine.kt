@@ -199,7 +199,6 @@ class SegmentTransferEngine(
                 storage.getStagingFile(part.tempFileName).delete()
             }
             dao.updateProgress(download.id, expectedBytes, expectedBytes)
-            dao.updateStatus(download.id, DownloadEntity.STATUS_COMPLETED)
             result
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -209,6 +208,14 @@ class SegmentTransferEngine(
             currentCoroutineContext().ensureActive()
             throw error
         }
+    }
+
+    /**
+     * Called only after an explicit user cancellation/deletion. Pauses keep
+     * checkpoints intact so Resume can continue from the last durable offset.
+     */
+    fun cleanupCancelledDownload(downloadId: Long) {
+        storage.deleteDownloadStagingFiles(downloadId)
     }
 
     private suspend fun transferParts(

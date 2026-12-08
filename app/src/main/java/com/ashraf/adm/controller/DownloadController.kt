@@ -197,6 +197,22 @@ class DownloadController(
 
     suspend fun deleteDownload(downloadId: Long) {
         scheduler.remove(downloadId)
+
+        // Do not remove the durable row while its worker can still be writing
+        // checkpoints or publishing the final file.
+        val job = ActiveDownloadRegistry.requestStop(
+            downloadId,
+            DownloadEntity.STATUS_CANCELLED
+        )
+        if (job != null) {
+            job.cancel(
+                kotlinx.coroutines.CancellationException("Download deleted by user")
+            )
+            job.join()
+        } else {
+            repository.cancelIfPending(downloadId)
+        }
+
         repository.deleteDownload(downloadId)
     }
 

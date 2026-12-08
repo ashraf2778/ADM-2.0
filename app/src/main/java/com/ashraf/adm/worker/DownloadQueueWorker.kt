@@ -147,6 +147,9 @@ class DownloadQueueWorker(
                                     else -> null
                                 }
                             )
+                            if (stopStatus == DownloadEntity.STATUS_CANCELLED) {
+                                engine.cleanupCancelledDownload(download.id)
+                            }
                         }
 
                         if (queueJob?.isActive != true) {
