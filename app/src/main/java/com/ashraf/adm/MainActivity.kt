@@ -1,6 +1,7 @@
 package com.ashraf.adm
 
 import android.os.Bundle
+import android.content.Intent
 import android.os.SystemClock
 import com.ashraf.adm.worker.DownloadWorkScheduler
 import com.ashraf.adm.controller.ActiveDownloadRegistry
@@ -14,6 +15,8 @@ import com.ashraf.adm.engine.storage.StorageResolver
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import com.ashraf.adm.ui.browser.BrowserTab
+import com.ashraf.adm.ui.files.openDownloadedFile
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,17 +64,18 @@ class MainActivity : ComponentActivity() {
                     onSurface = White
                 )
             ) {
-                AdmHomeScreen()
+                AdmHomeScreen(initialUrl = extractIncomingUrl(intent))
             }
         }
     }
 }
 
 @Composable
-private fun AdmHomeScreen() {
+private fun AdmHomeScreen(initialUrl: String? = null) {
     val downloadContext = LocalContext.current
     val downloadScope = rememberCoroutineScope()
-    var url by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf(initialUrl.orEmpty()) }
+    var browserUrl by remember { mutableStateOf(initialUrl.orEmpty()) }
     var selectedFilter by remember { mutableStateOf("All") }
 
     val downloadDao = remember(downloadContext) {
@@ -99,6 +103,41 @@ private fun AdmHomeScreen() {
     var selectedTab by remember { mutableStateOf("Downloads") }
     var message by remember { mutableStateOf<String?>(null) }
 
+    fun queueUrl(rawUrl: String, suggestedName: String? = null) {
+        val cleanUrl = rawUrl.trim()
+        val host = runCatching { Uri.parse(cleanUrl).host.orEmpty().lowercase() }.getOrDefault("")
+        when {
+            cleanUrl.isBlank() -> message = "Please enter a download URL"
+            !cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://") ->
+                message = "Please enter a valid HTTP or HTTPS URL"
+            host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" ->
+                message = "YouTube page links are streaming pages, not direct files. ADM can download direct file URLs exposed by a website, but cannot convert a YouTube page link."
+            host == "t.me" || host.endsWith(".t.me") || host == "telegram.me" ->
+                message = "Telegram post links are pages. Open the post in ADM Browser and tap its actual file download link."
+            else -> downloadScope.launch {
+                try {
+                    val repository = DownloadRepository(
+                        DownloadDatabaseProvider.getDatabase(downloadContext).downloadDao()
+                    )
+                    val pathName = Uri.parse(cleanUrl).lastPathSegment
+                    val rawName = suggestedName?.takeIf { it.isNotBlank() } ?: pathName
+                    val safeName = rawName
+                        ?.substringAfterLast('/')
+                        ?.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+                        ?: "download_${System.currentTimeMillis()}"
+                    val downloadId = repository.addDownload(
+                        DownloadEntity(url = cleanUrl, fileName = safeName)
+                    )
+                    DownloadWorkScheduler.enqueue(downloadContext)
+                    message = "Download #$downloadId added to queue"
+                    url = cleanUrl
+                } catch (error: Exception) {
+                    message = "Could not queue download: ${error.message}"
+                }
+            }
+        }
+    }
 
     fun pauseItem(id: Long) {
         downloadScope.launch {
@@ -347,51 +386,7 @@ private fun AdmHomeScreen() {
             Spacer(Modifier.height(10.dp))
 
             Button(
-                onClick = {
-                    val cleanUrl = url.trim()
-
-                    when {
-                        cleanUrl.isBlank() -> {
-                            message = "Please enter a download URL"
-                        }
-
-                        !cleanUrl.startsWith("http://") &&
-                            !cleanUrl.startsWith("https://") -> {
-                            message = "Please enter a valid HTTP or HTTPS URL"
-                        }
-
-                        else -> {
-                            downloadScope.launch {
-                                try {
-                                    val dao = DownloadDatabaseProvider
-                                        .getDatabase(downloadContext)
-                                        .downloadDao()
-
-                                    val repository = DownloadRepository(dao)
-
-                                    val fileName = Uri.parse(cleanUrl)
-                                        .lastPathSegment
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?: "download_${System.currentTimeMillis()}"
-
-                                    val downloadId = repository.addDownload(
-                                        DownloadEntity(
-                                            url = cleanUrl,
-                                            fileName = fileName
-                                        )
-                                    )
-
-                                    DownloadWorkScheduler.enqueue(downloadContext)
-
-                                    message = "Download #$downloadId added to queue"
-                                    url = ""
-                                } catch (error: Exception) {
-                                    message = "Could not queue download: ${error.message}"
-                                }
-                            }
-                        }
-                    }
-                },
+                onClick = { queueUrl(url) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -512,6 +507,10 @@ private fun AdmHomeScreen() {
                     visibleDownloads.forEach { download ->
                         DownloadListItem(
                             download = download,
+                            onOpenLink = {
+                                browserUrl = download.url
+                                selectedTab = "Browser"
+                            },
                             onPause = { pauseItem(download.id) },
                             onResume = { resumeItem(download.id) },
                             onRetry = { retryItem(download.id) },
@@ -525,10 +524,14 @@ private fun AdmHomeScreen() {
         }
         } else {
             when (selectedTab) {
-                "Files" -> FilesTab(directory = storageDirectories.downloads)
-                "Browser" -> SectionTab(
-                    title = "Browser",
-                    description = "The built-in browser is not implemented yet. Add a direct HTTP or HTTPS link from the Downloads tab."
+                "Files" -> FilesTab(
+                    directory = storageDirectories.downloads,
+                    onOpenFile = { file -> openDownloadedFile(downloadContext, file) }
+                )
+                "Browser" -> BrowserTab(
+                    initialUrl = browserUrl,
+                    onQueueDownload = { downloadUrl, fileName -> queueUrl(downloadUrl, fileName) },
+                    onMessage = { message = it }
                 )
                 "Settings" -> SectionTab(
                     title = "Settings",
@@ -540,7 +543,10 @@ private fun AdmHomeScreen() {
 }
 
 @Composable
-private fun FilesTab(directory: File) {
+private fun FilesTab(
+    directory: File,
+    onOpenFile: (File) -> Unit
+) {
     var files by remember(directory) { mutableStateOf(emptyList<File>()) }
 
     LaunchedEffect(directory) {
@@ -583,6 +589,7 @@ private fun FilesTab(directory: File) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Panel, RoundedCornerShape(12.dp))
+                            .clickable { onOpenFile(file) }
                             .padding(14.dp)
                     ) {
                         Text(file.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -618,6 +625,7 @@ private fun SectionTab(title: String, description: String) {
 @Composable
 private fun DownloadListItem(
     download: DownloadEntity,
+    onOpenLink: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRetry: () -> Unit,
@@ -659,6 +667,7 @@ private fun DownloadListItem(
         modifier = Modifier
             .fillMaxWidth()
             .background(Panel, RoundedCornerShape(14.dp))
+            .clickable { onOpenLink() }
             .padding(14.dp)
     ) {
         Row(
@@ -829,4 +838,18 @@ private fun SummaryCard(
         Spacer(Modifier.height(3.dp))
         Text(detail, color = Muted, fontSize = 10.sp)
     }
+}
+
+
+private fun extractIncomingUrl(intent: Intent?): String? {
+    if (intent == null) return null
+    val sharedText = when (intent.action) {
+        Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+        Intent.ACTION_VIEW -> intent.dataString
+        else -> null
+    }.orEmpty()
+    return Regex("https?://[^\\s<>\\\"']+")
+        .find(sharedText)
+        ?.value
+        ?.trimEnd('.', ',', ')', ']', '!')
 }
