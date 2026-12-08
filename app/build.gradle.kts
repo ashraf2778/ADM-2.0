@@ -14,13 +14,30 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ashraf.adm"
+        applicationId = "com.ashraf.adm2"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
         versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                System.getenv("ADM2_KEYSTORE_FILE") ?: "adm2-release.jks"
+            )
+            storePassword = System.getenv("ADM2_STORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("ADM2_KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("ADM2_KEY_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {
@@ -42,6 +59,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     val composeBom = platform("androidx.compose:compose-bom:2025.08.00")
 
     implementation(composeBom)

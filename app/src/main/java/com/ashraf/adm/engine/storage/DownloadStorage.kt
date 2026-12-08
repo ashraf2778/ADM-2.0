@@ -13,6 +13,9 @@ import java.nio.file.StandardCopyOption
 class DownloadStorage(
     private val resolver: StorageResolver
 ) {
+    companion object {
+        private const val MAX_SEGMENTS = 16
+    }
     fun createStagingFile(fileName: String): File {
         val file = resolver.resolveStagingFile(fileName)
         if (file.exists()) {
@@ -26,6 +29,18 @@ class DownloadStorage(
 
     fun getStagingFile(fileName: String): File =
         resolver.resolveStagingFile(fileName)
+
+    /**
+     * Removes only this download's private staging files. Published files and
+     * publication receipts are deliberately outside this cleanup scope.
+     */
+    fun deleteDownloadStagingFiles(downloadId: Long) {
+        require(downloadId > 0L) { "Download ID must be positive" }
+        for (partIndex in 0 until MAX_SEGMENTS) {
+            getStagingFile("adm_${downloadId}_part_${partIndex}.tmp").delete()
+        }
+        getStagingFile("adm_${downloadId}_merged.tmp").delete()
+    }
 
     fun openStagingOutput(
         fileName: String,

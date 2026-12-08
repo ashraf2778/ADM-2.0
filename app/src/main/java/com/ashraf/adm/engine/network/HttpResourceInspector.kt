@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+private data class OriginalHostTag(val host: String)
+
 /**
  * Inspects a remote resource without blocking a coroutine thread.
  * Cancelling [inspect] cancels the underlying OkHttp call as well.
@@ -18,21 +20,44 @@ import okhttp3.Response
 class HttpResourceInspector(
     private val client: OkHttpClient = defaultClient()
 ) {
-    suspend fun inspect(url: String): HttpResourceInfo {
+    suspend fun inspect(
+        url: String,
+        cookie: String? = null,
+        referer: String? = null
+    ): HttpResourceInfo {
         val parsedUrl = url.toHttpUrlOrNull()
             ?: throw IOException("Invalid download URL")
 
         val request = Request.Builder()
             .url(parsedUrl)
+            .tag(OriginalHostTag::class.java, OriginalHostTag(parsedUrl.host))
             .header("Range", "bytes=0-0")
             .header("Accept-Encoding", "identity")
+            .apply {
+                cookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) }
+                referer?.takeIf { it.isNotBlank() }?.let { header("Referer", it) }
+            }
             .get()
             .build()
 
-        return client.newCall(request).awaitResponse().use { response ->
+        val safeClient = client.newBuilder()
+            .addNetworkInterceptor { chain ->
+                val originalHost = chain.request().tag(OriginalHostTag::class.java)?.host
+                val outgoing = if (originalHost != null &&
+                    !chain.request().url.host.equals(originalHost, ignoreCase = true)
+                ) {
+                    chain.request().newBuilder().removeHeader("Cookie").build()
+                } else {
+                    chain.request()
+                }
+                chain.proceed(outgoing)
+            }
+            .build()
+
+        return safeClient.newCall(request).awaitResponse().use { response ->
             val code = response.code
             if (code != 206 && code != 200 && code != 416) {
-                throw IOException("Server returned HTTP $code")
+                throw HttpStatusException(code)
             }
 
             val contentRange = response.header("Content-Range")

@@ -30,7 +30,7 @@ class DownloadSettingsStore(context: Context) {
                     preferences[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 3
                 ).coerceIn(1, 10),
                 connectionsPerFile = (
-                    preferences[Keys.CONNECTIONS_PER_FILE] ?: 8
+                    preferences[Keys.CONNECTIONS_PER_FILE] ?: 4
                 ).coerceIn(1, 16)
             )
         }

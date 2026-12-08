@@ -1,7 +1,7 @@
 name: ADM Android CI
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -58,13 +58,31 @@ jobs:
       - name: Run Android Lint
         run: ./gradlew lintDebug
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Decode release keystore
+        env:
+          ADM2_KEYSTORE_BASE64: ${{ secrets.ADM2_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$ADM2_KEYSTORE_BASE64"
+          printf '%s' "$ADM2_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/adm2-release.jks"
+          test -s "$RUNNER_TEMP/adm2-release.jks"
+          chmod 600 "$RUNNER_TEMP/adm2-release.jks"
 
-      - name: Upload Debug APK
+      - name: Build signed Release APK
+        env:
+          ADM2_KEYSTORE_FILE: ${{ runner.temp }}/adm2-release.jks
+          ADM2_STORE_PASSWORD: ${{ secrets.ADM2_STORE_PASSWORD }}
+          ADM2_KEY_ALIAS: ${{ secrets.ADM2_KEY_ALIAS }}
+          ADM2_KEY_PASSWORD: ${{ secrets.ADM2_KEY_PASSWORD }}
+        run: |
+          test -n "$ADM2_STORE_PASSWORD"
+          test -n "$ADM2_KEY_ALIAS"
+          test -n "$ADM2_KEY_PASSWORD"
+          ./gradlew assembleRelease
+
+      - name: Upload signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: ADM-2.0-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: ADM-2.0-Release-APK
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14

@@ -114,6 +114,32 @@ class DownloadStorageTest {
     }
 
     @Test
+    fun cancelledDownloadCleanupRemovesOnlyItsStagingFiles() {
+        val part = storage.createStagingFile("adm_42_part_0.tmp")
+        part.writeText("partial")
+        val merged = storage.createStagingFile("adm_42_merged.tmp")
+        merged.writeText("merged")
+        val otherDownload = storage.createStagingFile("adm_43_part_0.tmp")
+        otherDownload.writeText("keep")
+        val published = storage.publish(
+            createDownload("published.zip"),
+            run {
+                val source = storage.createStagingFile("published-source.tmp")
+                source.writeText("published")
+                source.name
+            }
+        )
+
+        storage.deleteDownloadStagingFiles(42L)
+
+        assertFalse(part.exists())
+        assertFalse(merged.exists())
+        assertTrue(otherDownload.exists())
+        assertTrue(published.exists())
+        assertEquals("published", published.readText())
+    }
+
+    @Test
     fun stagingFileNameCannotEscapeStagingDirectory() {
         val staging = storage.createStagingFile("../safe.tmp")
 

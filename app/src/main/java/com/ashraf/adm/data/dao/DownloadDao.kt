@@ -45,10 +45,115 @@ interface DownloadDao {
 
     @Query("""
         UPDATE downloads
+        SET status = 'DOWNLOADING', updatedAt = :updatedAt
+        WHERE id = :id AND status = 'QUEUED'
+    """)
+    suspend fun claimQueuedDownload(
+        id: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET status = 'QUEUED', updatedAt = :updatedAt
+        WHERE status = 'DOWNLOADING'
+    """)
+    suspend fun recoverInterruptedDownloads(
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET status = :finalStatus,
+            errorMessage = :errorMessage,
+            updatedAt = :updatedAt
+        WHERE id = :id AND status = 'DOWNLOADING'
+    """)
+    suspend fun finishIfDownloading(
+        id: Long,
+        finalStatus: String,
+        errorMessage: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET status = 'QUEUED',
+            errorMessage = NULL,
+            updatedAt = :updatedAt
+        WHERE id = :id AND status = :expectedStatus
+    """)
+    suspend fun requeueIfStatus(
+        id: Long,
+        expectedStatus: String,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET status = 'PAUSED', updatedAt = :updatedAt
+        WHERE id = :id AND status IN ('QUEUED', 'DOWNLOADING')
+    """)
+    suspend fun pauseIfPending(
+        id: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET status = 'CANCELLED',
+            errorMessage = 'Download cancelled',
+            updatedAt = :updatedAt
+        WHERE id = :id
+          AND status IN ('QUEUED', 'DOWNLOADING', 'PAUSED', 'FAILED')
+    """)
+    suspend fun cancelIfPending(
+        id: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET totalBytes = :totalBytes,
+            supportsRange = :supportsRange,
+            etag = :etag,
+            lastModified = :lastModified,
+            contentEncoding = :contentEncoding,
+            mimeType = :mimeType,
+            connectionCount = :connectionCount,
+            errorMessage = NULL,
+            updatedAt = :updatedAt
+        WHERE id = :id AND status = 'DOWNLOADING'
+    """)
+    suspend fun updateDownloadMetadata(
+        id: Long,
+        totalBytes: Long,
+        supportsRange: Boolean,
+        etag: String?,
+        lastModified: String?,
+        contentEncoding: String?,
+        mimeType: String?,
+        connectionCount: Int,
+        updatedAt: Long
+    ): Int
+
+    @Query("""
+        UPDATE downloads
+        SET status = :status, errorMessage = NULL, updatedAt = :updatedAt
+        WHERE id = :id
+    """)
+    suspend fun updateStatusAndClearError(
+        id: Long,
+        status: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("""
+        UPDATE downloads
         SET downloadedBytes = :downloadedBytes,
             totalBytes = :totalBytes,
             updatedAt = :updatedAt
-        WHERE id = :id
+        WHERE id = :id AND status = 'DOWNLOADING'
     """)
     suspend fun updateProgress(
         id: Long,

@@ -58,6 +58,26 @@ class HttpResourceInspectorTest {
     }
 
     @Test
+    fun sendsBrowserCookieAndRefererDuringInspection() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(206)
+                .setHeader("Content-Range", "bytes 0-0/1")
+                .setBody("x")
+        )
+
+        inspector.inspect(
+            server.url("/protected").toString(),
+            cookie = "session=abc123",
+            referer = server.url("/page").toString()
+        )
+
+        val request = server.takeRequest()
+        assertEquals("session=abc123", request.getHeader("Cookie"))
+        assertEquals(server.url("/page").toString(), request.getHeader("Referer"))
+    }
+
+    @Test
     fun ignoredRangeReturnsSingleConnectionMetadata() = runBlocking {
         server.enqueue(
             MockResponse()

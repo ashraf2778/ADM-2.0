@@ -29,7 +29,11 @@ data class DownloadEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+
+    // Session headers captured from ADM Browser for authenticated file downloads.
+    val requestCookie: String? = null,
+    val requestReferer: String? = null
 ) {
     companion object {
         const val DESTINATION_APP_DOWNLOADS = "APP_DOWNLOADS"

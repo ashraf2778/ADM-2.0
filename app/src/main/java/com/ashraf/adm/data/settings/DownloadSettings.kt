@@ -2,7 +2,7 @@ package com.ashraf.adm.data.settings
 
 data class DownloadSettings(
     val maxConcurrentDownloads: Int = 3,
-    val connectionsPerFile: Int = 8
+    val connectionsPerFile: Int = 4
 ) {
     init {
         require(maxConcurrentDownloads in 1..10) {
