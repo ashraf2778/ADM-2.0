@@ -234,7 +234,7 @@ class SegmentTransferEngineTest {
                             MockResponse()
                                 .setResponseCode(206)
                                 .setHeader("Content-Range", "bytes 0-599999/600000")
-                                .setHeader("ETag", "\\"v1\\"")
+                                .setHeader("ETag", "\"v1\"")
                                 .setBody(payload.substring(0, 300_000))
                                 .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
                         } else {
@@ -286,7 +286,7 @@ class SegmentTransferEngineTest {
         assertTrue(
             requests.any {
                 it.getHeader("Range") == "bytes=${checkpointBytes}-599999" &&
-                    it.getHeader("If-Range") == "\\"v1\\""
+                    it.getHeader("If-Range") == "\"v1\""
             }
         )
     }
