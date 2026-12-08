@@ -18,7 +18,11 @@ import okhttp3.Response
 class HttpResourceInspector(
     private val client: OkHttpClient = defaultClient()
 ) {
-    suspend fun inspect(url: String): HttpResourceInfo {
+    suspend fun inspect(
+        url: String,
+        cookie: String? = null,
+        referer: String? = null
+    ): HttpResourceInfo {
         val parsedUrl = url.toHttpUrlOrNull()
             ?: throw IOException("Invalid download URL")
 
@@ -26,6 +30,10 @@ class HttpResourceInspector(
             .url(parsedUrl)
             .header("Range", "bytes=0-0")
             .header("Accept-Encoding", "identity")
+            .apply {
+                cookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) }
+                referer?.takeIf { it.isNotBlank() }?.let { header("Referer", it) }
+            }
             .get()
             .build()
 
