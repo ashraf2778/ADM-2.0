@@ -10,6 +10,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import java.io.IOException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
@@ -27,6 +29,24 @@ internal class DownloadQueueRunner(
     private val engine: SegmentTransferEngine,
     private val settingsStore: DownloadSettingsStore
 ) {
+    private suspend fun downloadWithRetry(
+        download: DownloadEntity,
+        connections: Int
+    ) {
+        var lastError: IOException? = null
+        for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
+            try {
+                engine.download(download, connections)
+                return
+            } catch (error: IOException) {
+                lastError = error
+                if (attempt == MAX_DOWNLOAD_ATTEMPTS) break
+                delay(RETRY_DELAY_MS * attempt)
+            }
+        }
+        throw lastError ?: IOException("Download failed after retries")
+    }
+
     suspend fun run() = coroutineScope {
         val queueJob = currentCoroutineContext()[Job]
         val completed = Channel<Unit>(Channel.UNLIMITED)
@@ -50,10 +70,7 @@ internal class DownloadQueueRunner(
                             }
 
                             val settings = settingsStore.settings.first()
-                            engine.download(
-                                download = download,
-                                requestedConnections = settings.connectionsPerFile
-                            )
+                            downloadWithRetry(download, settings.connectionsPerFile)
                             controller.finishDownload(
                                 downloadId = download.id,
                                 finalStatus = DownloadEntity.STATUS_COMPLETED
@@ -107,5 +124,10 @@ internal class DownloadQueueRunner(
         } finally {
             completed.close()
         }
+    }
+
+    private companion object {
+        const val MAX_DOWNLOAD_ATTEMPTS = 3
+        const val RETRY_DELAY_MS = 1_000L
     }
 }
