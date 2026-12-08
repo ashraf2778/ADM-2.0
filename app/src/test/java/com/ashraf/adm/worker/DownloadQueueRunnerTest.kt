@@ -78,6 +78,36 @@ class DownloadQueueRunnerTest {
     }
 
     @Test
+    fun transientNetworkFailureRetriesSameDownloadBeforeMarkingCompleted() = runTest {
+        val controller = mockk<DownloadController>()
+        val engine = mockk<SegmentTransferEngine>()
+        val item = download(104)
+        var attempts = 0
+
+        coEvery { controller.acquireNextDownload() } returnsMany listOf(item, null)
+        coEvery { controller.isDownloadRunning(104L) } returns true
+        coEvery { controller.finishDownload(any(), any(), any()) } just Runs
+        coEvery { controller.releaseDownloadSlot(any()) } just Runs
+        coEvery { engine.download(item, any()) } coAnswers {
+            attempts++
+            if (attempts < 3) throw IOException("simulated connection drop")
+            File("retried-download.bin")
+        }
+
+        DownloadQueueRunner(controller, engine, settingsStore()).run()
+
+        assert(attempts == 3)
+        coVerify(exactly = 3) { engine.download(item, any()) }
+        coVerify(exactly = 1) {
+            controller.finishDownload(104L, DownloadEntity.STATUS_COMPLETED, null)
+        }
+        coVerify(exactly = 0) {
+            controller.finishDownload(104L, DownloadEntity.STATUS_FAILED, any())
+        }
+        coVerify(exactly = 1) { controller.releaseDownloadSlot(104L) }
+    }
+
+    @Test
     fun workerInterruptionRequeuesActiveDownloadAndReleasesSlot() = runTest {
         val controller = mockk<DownloadController>()
         val engine = mockk<SegmentTransferEngine>()
