@@ -635,8 +635,12 @@ class SegmentTransferEngineTest {
         val result = engine.download(download(), requestedConnections = 2)
 
         assertArrayEquals(payload.toByteArray(), result.readBytes())
-        assertEquals(600_000L, rows.sumOf { it.downloadedBytes })
-        assertTrue(rows.all { it.isCompleted })
+        assertEquals(
+            "Unexpected persisted part checkpoints: $rows; requests=$requestedRanges",
+            600_000L,
+            rows.sumOf { it.downloadedBytes }
+        )
+        assertTrue("Incomplete persisted parts: $rows", rows.all { it.isCompleted })
         assertTrue(
             (0 until server.requestCount)
                 .map { server.takeRequest() }
