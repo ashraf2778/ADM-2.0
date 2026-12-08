@@ -642,10 +642,10 @@ class SegmentTransferEngineTest {
         )
         assertTrue("Incomplete persisted parts: $rows", rows.all { it.isCompleted })
         assertTrue(
+            "Unexpected Range request sequence: $requestedRanges",
             (0 until server.requestCount)
                 .map { server.takeRequest() }
-                .any { it.getHeader("Range") == "bytes=262144-299999" },
-            "Unexpected Range request sequence: $requestedRanges"
+                .any { it.getHeader("Range") == "bytes=262144-299999" }
         )
         coVerify(atLeast = 1) {
             dao.updateDownloadMetadata(
