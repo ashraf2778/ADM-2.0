@@ -92,7 +92,6 @@ fun BrowserTab(
                 allowContentAccess = true
                 builtInZoomControls = true
                 displayZoomControls = false
-                supportZoom = true
                 javaScriptCanOpenWindowsAutomatically = true
                 setSupportMultipleWindows(false)
                 mediaPlaybackRequiresUserGesture = true
