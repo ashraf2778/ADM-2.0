@@ -209,7 +209,7 @@ fun BrowserTab(
                         url,
                         URLUtil.guessFileName(url, disposition, mimeType),
                         CookieManager.getInstance().getCookie(url),
-                        webView?.url
+                        address
                     )
                     messageCallback("Download link sent to ADM queue.")
                 }
