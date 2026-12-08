@@ -70,6 +70,14 @@ class SegmentTransferEngine(
             var info = inspected.copy(
                 supportsRange = inspected.supportsRange && hasReliableValidator
             )
+            // Once a multi-range transfer has suffered a truncated response,
+            // persist a one-at-a-time policy for this download. Keep the original
+            // byte-range plan so every durable segment checkpoint remains reusable.
+            val existingPartCount = dao.getParts(download.id).size
+            val previouslyDowngraded = existingPartCount > 1 &&
+                dao.getDownload(download.id)?.connectionCount == 1
+            val transferParallelism = if (previouslyDowngraded) 1 else requestedConnections
+
             var ranges = SegmentPlanner.create(
                 totalBytes = info.totalBytes,
                 supportsRange = info.supportsRange,
@@ -82,7 +90,7 @@ class SegmentTransferEngine(
                 lastModified = info.lastModified,
                 contentEncoding = info.contentEncoding,
                 mimeType = info.mimeType,
-                connectionCount = ranges.size.coerceAtLeast(1),
+                connectionCount = if (previouslyDowngraded) 1 else ranges.size.coerceAtLeast(1),
                 updatedAt = System.currentTimeMillis(),
                 errorMessage = null
             )
@@ -121,7 +129,7 @@ class SegmentTransferEngine(
             }
 
             try {
-                transferParts(activeDownload, info, parts, requestedConnections)
+                transferParts(activeDownload, info, parts, transferParallelism)
             } catch (_: RangeNotHonoredException) {
                 // A server can change behavior after the probe. Re-inspect before
                 // restarting as one full response, so a changed resource is rejected.
@@ -162,6 +170,46 @@ class SegmentTransferEngine(
                     downloadId = download.id,
                     ranges = ranges,
                     allowResume = false
+                )
+                transferParts(activeDownload, info, parts, 1)
+            } catch (error: IOException) {
+                // A premature EOF on one parallel segment should not cause all
+                // retries to repeat the same high-concurrency failure pattern.
+                // Reconcile each file to its last durable Room checkpoint, then
+                // finish the SAME ranges sequentially so no completed bytes are lost.
+                if (!info.supportsRange ||
+                    transferParallelism <= 1 ||
+                    !isTruncatedResponse(error)
+                ) {
+                    throw error
+                }
+
+                val refreshed = inspector.inspect(download.url)
+                validateSameSnapshot(info, refreshed)
+
+                activeDownload = activeDownload.copy(
+                    connectionCount = 1,
+                    updatedAt = System.currentTimeMillis()
+                )
+                if (dao.updateDownloadMetadata(
+                    id = activeDownload.id,
+                    totalBytes = activeDownload.totalBytes,
+                    supportsRange = activeDownload.supportsRange,
+                    etag = activeDownload.etag,
+                    lastModified = activeDownload.lastModified,
+                    contentEncoding = activeDownload.contentEncoding,
+                    mimeType = activeDownload.mimeType,
+                    connectionCount = 1,
+                    updatedAt = activeDownload.updatedAt
+                ) != 1
+                ) {
+                    throw CancellationException("Download is no longer active")
+                }
+
+                parts = prepareParts(
+                    downloadId = download.id,
+                    ranges = ranges,
+                    allowResume = hasReliableValidator
                 )
                 transferParts(activeDownload, info, parts, 1)
             }
@@ -460,6 +508,22 @@ class SegmentTransferEngine(
                 updateOverallProgress(download.id, info.totalBytes)
             }
         }
+    }
+
+    private fun isTruncatedResponse(error: IOException): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            val message = current.message.orEmpty().lowercase()
+            if (
+                "unexpected end of stream" in message ||
+                "incomplete download response" in message ||
+                "segment length is incomplete" in message
+            ) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     private suspend fun updateOverallProgress(downloadId: Long, totalBytes: Long) {
