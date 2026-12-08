@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -407,7 +408,11 @@ class SegmentTransferEngine(
             .url(info.finalUrl)
             .header("Accept-Encoding", "identity")
             .apply {
-                download.requestCookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) }
+                val originalHost = download.url.toHttpUrlOrNull()?.host
+                val transferHost = info.finalUrl.toHttpUrlOrNull()?.host
+                if (originalHost != null && originalHost.equals(transferHost, ignoreCase = true)) {
+                    download.requestCookie?.takeIf { it.isNotBlank() }?.let { header("Cookie", it) }
+                }
                 download.requestReferer?.takeIf { it.isNotBlank() }?.let { header("Referer", it) }
             }
             .get()
