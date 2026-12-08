@@ -10,8 +10,15 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import com.ashraf.adm.engine.storage.DownloadStorage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -307,5 +314,67 @@ class DownloadControllerTest {
             controller.close()
         }
     }
+
+
+    @Test
+    fun deleteActiveDownloadWaitsForWorkerCleanupBeforeRemovingRecord() = runTest {
+        val repository = mockk<DownloadRepository>()
+        val scheduler = DownloadScheduler()
+        val settingsStore = createSettingsStore()
+        val storage = mockk<DownloadStorage>(relaxed = true)
+
+        coEvery {
+            repository.getDownloadsByStatuses(any())
+        } returns emptyList()
+        coEvery {
+            repository.recoverInterruptedDownloads()
+        } returns 0
+        coEvery { repository.deleteDownload(31) } returns Unit
+
+        val controller = DownloadController(
+            repository = repository,
+            scheduler = scheduler,
+            settingsStore = settingsStore,
+            scope = backgroundScope,
+            storage = storage
+        )
+        controller.initialize()
+
+        val cleanupStarted = CompletableDeferred<Unit>()
+        val allowWorkerToFinish = CompletableDeferred<Unit>()
+        val workerJob = launch {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) {
+                    cleanupStarted.complete(Unit)
+                    allowWorkerToFinish.await()
+                }
+            }
+        }
+        ActiveDownloadRegistry.register(31, workerJob)
+
+        try {
+            val deleteJob = async { controller.deleteDownload(31) }
+
+            cleanupStarted.await()
+            coVerify(exactly = 0) { repository.deleteDownload(31) }
+
+            allowWorkerToFinish.complete(Unit)
+            deleteJob.await()
+
+            coVerify(exactly = 1) { repository.deleteDownload(31) }
+            io.mockk.verify(exactly = 1) {
+                storage.deleteDownloadStagingFiles(31)
+            }
+        } finally {
+            allowWorkerToFinish.complete(Unit)
+            workerJob.cancel()
+            workerJob.join()
+            ActiveDownloadRegistry.unregister(31, workerJob)
+            controller.close()
+        }
+    }
+
 
 }
