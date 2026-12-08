@@ -11,9 +11,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.ashraf.adm.R
 import com.ashraf.adm.controller.DownloadController
-import com.ashraf.adm.controller.ActiveDownloadRegistry
 import com.ashraf.adm.data.database.DownloadDatabaseProvider
-import com.ashraf.adm.data.entity.DownloadEntity
 import com.ashraf.adm.data.repository.DownloadRepository
 import com.ashraf.adm.data.settings.DownloadSettingsStore
 import com.ashraf.adm.engine.network.HttpResourceInspector
@@ -23,20 +21,10 @@ import com.ashraf.adm.engine.storage.StorageDirectories
 import com.ashraf.adm.engine.storage.StorageResolver
 import com.ashraf.adm.scheduler.DownloadScheduler
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class DownloadQueueWorker(
     appContext: Context,
@@ -80,7 +68,7 @@ class DownloadQueueWorker(
             )
 
             activeController.initialize()
-            runQueue(activeController, engine, settingsStore)
+            DownloadQueueRunner(activeController, engine, settingsStore).run()
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -90,101 +78,6 @@ class DownloadQueueWorker(
             controller?.close()
             controllerScope?.cancel()
         }
-    }
-
-    private suspend fun runQueue(
-        controller: DownloadController,
-        engine: SegmentTransferEngine,
-        settingsStore: DownloadSettingsStore
-    ) = coroutineScope {
-        val queueJob = currentCoroutineContext()[Job]
-        val completed = Channel<Unit>(Channel.UNLIMITED)
-        var running = 0
-
-        while (true) {
-            while (true) {
-                val download = controller.acquireNextDownload() ?: break
-                running++
-
-                val startGate = CompletableDeferred<Unit>()
-
-                val task = launch(
-                    context = Dispatchers.IO,
-                    start = CoroutineStart.UNDISPATCHED
-                ) {
-                    try {
-                        startGate.await()
-
-                        if (!controller.isDownloadRunning(download.id)) {
-                            return@launch
-                        }
-
-                        val settings = settingsStore.settings.first()
-
-                        engine.download(
-                            download = download,
-                            requestedConnections = settings.connectionsPerFile
-                        )
-
-                        controller.finishDownload(
-                            downloadId = download.id,
-                            finalStatus = DownloadEntity.STATUS_COMPLETED
-                        )
-                    } catch (cancelled: CancellationException) {
-                        // A cancellation without a user stop reason is a
-                        // WorkManager/process interruption: put the row back in
-                        // the durable queue so a later worker can recover it.
-                        val stopStatus =
-                            ActiveDownloadRegistry.consumeStopStatus(download.id)
-                                ?: DownloadEntity.STATUS_QUEUED
-
-                        withContext(NonCancellable) {
-                            controller.finishDownload(
-                                downloadId = download.id,
-                                finalStatus = stopStatus,
-                                errorMessage = when (stopStatus) {
-                                    DownloadEntity.STATUS_CANCELLED -> "Download cancelled"
-                                    DownloadEntity.STATUS_PAUSED -> "Download paused"
-                                    else -> null
-                                }
-                            )
-                            if (stopStatus == DownloadEntity.STATUS_CANCELLED) {
-                                engine.cleanupCancelledDownload(download.id)
-                            }
-                        }
-
-                        if (queueJob?.isActive != true) {
-                            throw cancelled
-                        }
-                    } catch (error: Exception) {
-                        controller.finishDownload(
-                            downloadId = download.id,
-                            finalStatus = DownloadEntity.STATUS_FAILED,
-                            errorMessage = error.message ?: "Download failed"
-                        )
-                    } finally {
-                        withContext(NonCancellable) {
-                            controller.releaseDownloadSlot(download.id)
-                        }
-                    }
-                }
-
-                task.invokeOnCompletion {
-                    ActiveDownloadRegistry.unregister(download.id, task)
-                    completed.trySend(Unit)
-                }
-
-                ActiveDownloadRegistry.registerIfActive(download.id, task)
-                startGate.complete(Unit)
-            }
-
-            if (running == 0) break
-
-            completed.receive()
-            running--
-        }
-
-        completed.close()
     }
 
     private fun createNotificationChannel() {
