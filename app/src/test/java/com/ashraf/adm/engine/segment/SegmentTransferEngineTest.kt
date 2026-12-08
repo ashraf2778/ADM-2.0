@@ -570,7 +570,7 @@ class SegmentTransferEngineTest {
         coEvery { controller.finishDownload(any(), any(), any()) } just Runs
         coEvery { controller.releaseDownloadSlot(DOWNLOAD_ID) } just Runs
         val settingsStore = mockk<DownloadSettingsStore>()
-        every { settingsStore.settings } returns flowOf(DownloadSettings())
+        every { settingsStore.settings } returns flowOf(DownloadSettings(connectionsPerFile = 1))
 
         DownloadQueueRunner(controller, engine, settingsStore).run()
 
