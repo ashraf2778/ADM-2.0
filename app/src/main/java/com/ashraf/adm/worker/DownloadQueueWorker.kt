@@ -66,7 +66,8 @@ class DownloadQueueWorker(
                 repository = repository,
                 scheduler = scheduler,
                 settingsStore = settingsStore,
-                scope = workerScope
+                scope = workerScope,
+                storage = storage
             )
             controller = activeController
 

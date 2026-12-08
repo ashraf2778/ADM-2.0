@@ -16,7 +16,8 @@ class DownloadController(
     private val repository: DownloadRepository,
     private val scheduler: DownloadScheduler,
     private val settingsStore: DownloadSettingsStore,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val storage: com.ashraf.adm.engine.storage.DownloadStorage? = null
 ) {
 
     private val initializationMutex = Mutex()
@@ -214,6 +215,9 @@ class DownloadController(
         }
 
         repository.deleteDownload(downloadId)
+        // Also clear stale partial files when deleting a paused/queued/failed
+        // row that has no currently registered worker to perform cleanup.
+        storage?.deleteDownloadStagingFiles(downloadId)
     }
 
     suspend fun getActiveCount(): Int {
