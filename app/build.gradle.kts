@@ -14,7 +14,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ashraf.adm"
+        applicationId = "com.ashraf.adm2"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
