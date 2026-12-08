@@ -23,6 +23,23 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                System.getenv("ADM2_KEYSTORE_FILE") ?: "adm2-release.jks"
+            )
+            storePassword = System.getenv("ADM2_STORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("ADM2_KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("ADM2_KEY_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
