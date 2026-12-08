@@ -1,7 +1,9 @@
 package com.ashraf.adm.engine.network
 
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -125,7 +127,9 @@ class HttpResourceInspectorTest {
         val job = async {
             inspector.inspect(server.url("/slow").toString())
         }
-        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertNotNull(withContext(Dispatchers.IO) {
+            server.takeRequest(10, TimeUnit.SECONDS)
+        })
         job.cancelAndJoin()
         assertTrue(job.isCancelled)
     }

@@ -13,7 +13,9 @@ import io.mockk.mockk
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -222,8 +224,12 @@ class SegmentTransferEngineTest {
         }
 
         val job = async { engine.download(download(), requestedConnections = 1) }
-        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
-        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertNotNull(withContext(Dispatchers.IO) {
+            server.takeRequest(10, TimeUnit.SECONDS)
+        })
+        assertNotNull(withContext(Dispatchers.IO) {
+            server.takeRequest(10, TimeUnit.SECONDS)
+        })
         job.cancelAndJoin()
         assertTrue(job.isCancelled)
     }
