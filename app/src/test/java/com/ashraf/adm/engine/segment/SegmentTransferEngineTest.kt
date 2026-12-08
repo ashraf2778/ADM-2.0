@@ -599,10 +599,12 @@ class SegmentTransferEngineTest {
         val secondPart = "B".repeat(300_000)
         val payload = firstPart + secondPart
         val firstPartAttempts = AtomicInteger(0)
+        val requestedRanges = java.util.Collections.synchronizedList(mutableListOf<String?>())
 
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val range = request.getHeader("Range")
+                requestedRanges += range
                 if (range == "bytes=0-0") {
                     return partial("bytes 0-0/600000", "A")
                 }
@@ -638,7 +640,8 @@ class SegmentTransferEngineTest {
         assertTrue(
             (0 until server.requestCount)
                 .map { server.takeRequest() }
-                .any { it.getHeader("Range") == "bytes=262144-299999" }
+                .any { it.getHeader("Range") == "bytes=262144-299999" },
+            "Unexpected Range request sequence: $requestedRanges"
         )
         coVerify(atLeast = 1) {
             dao.updateDownloadMetadata(
