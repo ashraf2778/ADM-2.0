@@ -149,6 +149,30 @@ class SegmentTransferEngineTest {
     }
 
     @Test
+    fun sendsSavedBrowserHeadersForProbeAndFileTransfer() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/10", "a")
+                    "bytes=0-9" -> partial("bytes 0-9/10", "abcdefghij")
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        val protectedDownload = download().copy(
+            requestCookie = "session=browser-session",
+            requestReferer = server.url("/account/page").toString()
+        )
+        val result = engine.download(protectedDownload, requestedConnections = 1)
+
+        assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
+        val requests = listOf(server.takeRequest(), server.takeRequest())
+        assertTrue(requests.all { it.getHeader("Cookie") == "session=browser-session" })
+        assertTrue(requests.all { it.getHeader("Referer") == server.url("/account/page").toString() })
+    }
+
+    @Test
     fun ignoredRangeFallsBackToOneFullResponse() = runBlocking {
         val probeCount = AtomicInteger(0)
         server.dispatcher = object : Dispatcher() {
