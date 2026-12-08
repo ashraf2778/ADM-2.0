@@ -164,7 +164,8 @@ fun BrowserTab(
                     address = url.orEmpty()
                     isLoading = true
                     progress = 0
-                    { canGoBack = view?.canGoBack() == true; canGoForward = view?.canGoForward() == true }
+                    canGoBack = view?.canGoBack() == true
+                    canGoForward = view?.canGoForward() == true
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
