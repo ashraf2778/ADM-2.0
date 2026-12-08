@@ -316,6 +316,49 @@ class SegmentTransferEngineTest {
     }
 
     @Test
+    fun changedLastModifiedBetweenProbeAndResumeResponsePreservesCheckpoint() = runBlocking {
+        val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
+        storage.openStagingOutput(partFileName).use { it.write("abc".toByteArray()) }
+        rows += DownloadPartEntity(
+            id = 93L, downloadId = DOWNLOAD_ID, partIndex = 0,
+            startByte = 0L, endByte = 9L, downloadedBytes = 3L,
+            tempFileName = partFileName, isCompleted = false
+        )
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> MockResponse().setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-0/10")
+                        .setHeader("Last-Modified", "Tue, 01 Dec 2026 10:00:00 GMT")
+                        .setBody("a")
+                    "bytes=3-9" -> MockResponse().setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 3-9/10")
+                        .setHeader("Last-Modified", "Wed, 02 Dec 2026 10:00:00 GMT")
+                        .setBody("defghij")
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        try {
+            engine.download(
+                download().copy(lastModified = "Tue, 01 Dec 2026 10:00:00 GMT", totalBytes = 10L),
+                requestedConnections = 1
+            )
+            throw AssertionError("Changed Last-Modified on resumed response must reject append")
+        } catch (error: java.io.IOException) {
+            assertTrue(error.message.orEmpty().contains("Last-Modified changed"))
+        }
+
+        assertEquals("abc", storage.getStagingFile(partFileName).readText())
+        assertEquals(3L, rows.single().downloadedBytes)
+        assertFalse(rows.single().isCompleted)
+        assertEquals(2, server.requestCount)
+        coVerify(exactly = 0) { dao.resetDownloadParts(DOWNLOAD_ID, any()) }
+    }
+
+    @Test
     fun changedEtagRejectsResumeAndPreservesOldCheckpoint() = runBlocking {
         val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
         storage.openStagingOutput(partFileName).use { it.write("abc".toByteArray()) }
