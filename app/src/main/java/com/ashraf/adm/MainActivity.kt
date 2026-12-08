@@ -103,7 +103,7 @@ private fun AdmHomeScreen(initialUrl: String? = null) {
     var selectedTab by remember { mutableStateOf("Downloads") }
     var message by remember { mutableStateOf<String?>(null) }
 
-    fun queueUrl(rawUrl: String, suggestedName: String? = null) {
+    fun queueUrl(rawUrl: String, suggestedName: String? = null, requestCookie: String? = null, requestReferer: String? = null) {
         val cleanUrl = rawUrl.trim()
         val host = runCatching { Uri.parse(cleanUrl).host.orEmpty().lowercase() }.getOrDefault("")
         when {
@@ -127,7 +127,7 @@ private fun AdmHomeScreen(initialUrl: String? = null) {
                         ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
                         ?: "download_${System.currentTimeMillis()}"
                     val downloadId = repository.addDownload(
-                        DownloadEntity(url = cleanUrl, fileName = safeName)
+                        DownloadEntity(url = cleanUrl, fileName = safeName, requestCookie = requestCookie, requestReferer = requestReferer)
                     )
                     DownloadWorkScheduler.enqueue(downloadContext)
                     message = "Download #$downloadId added to queue"
@@ -549,7 +549,7 @@ private fun AdmHomeScreen(initialUrl: String? = null) {
                 )
                 "Browser" -> BrowserTab(
                     initialUrl = browserUrl,
-                    onQueueDownload = { downloadUrl, fileName -> queueUrl(downloadUrl, fileName) },
+                    onQueueDownload = { downloadUrl, fileName, cookie, referer -> queueUrl(downloadUrl, fileName, cookie, referer) },
                     onMessage = { message = it }
                 )
                 "Settings" -> SectionTab(
