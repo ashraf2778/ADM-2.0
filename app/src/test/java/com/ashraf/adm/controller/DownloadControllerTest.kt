@@ -51,11 +51,11 @@ class DownloadControllerTest {
 
         coEvery {
             repository.getDownloadsByStatuses(any())
-        } returns listOf(queued, downloading)
+        } returns listOf(queued, downloading.copy(status = DownloadEntity.STATUS_QUEUED))
 
         coEvery {
-            repository.updateStatus(any(), any())
-        } returns Unit
+            repository.recoverInterruptedDownloads()
+        } returns 1
 
         coEvery { repository.getDownload(1) } returns queued
         coEvery {
@@ -83,10 +83,7 @@ class DownloadControllerTest {
         )
 
         coVerify(exactly = 1) {
-            repository.updateStatus(
-                2,
-                DownloadEntity.STATUS_QUEUED
-            )
+            repository.recoverInterruptedDownloads()
         }
 
         controller.close()
@@ -152,10 +149,9 @@ class DownloadControllerTest {
         coEvery {
             repository.getDownloadsByStatuses(any())
         } returns emptyList()
-        coEvery { repository.getDownload(7) } returns paused
         coEvery {
-            repository.updateDownload(any())
-        } returns Unit
+            repository.requeueDownload(7, DownloadEntity.STATUS_PAUSED)
+        } returns true
 
         val controller = DownloadController(
             repository,
@@ -170,13 +166,7 @@ class DownloadControllerTest {
         assertEquals(7L, scheduler.acquireNext())
 
         coVerify {
-            repository.updateDownload(
-                match {
-                    it.id == 7L &&
-                    it.status == DownloadEntity.STATUS_QUEUED &&
-                    it.errorMessage == null
-                }
-            )
+            repository.requeueDownload(7, DownloadEntity.STATUS_PAUSED)
         }
 
         controller.close()
@@ -195,10 +185,9 @@ class DownloadControllerTest {
         coEvery {
             repository.getDownloadsByStatuses(any())
         } returns emptyList()
-        coEvery { repository.getDownload(8) } returns failed
         coEvery {
-            repository.updateDownload(any())
-        } returns Unit
+            repository.requeueDownload(8, DownloadEntity.STATUS_FAILED)
+        } returns true
 
         val controller = DownloadController(
             repository,
@@ -213,13 +202,7 @@ class DownloadControllerTest {
         assertEquals(8L, scheduler.acquireNext())
 
         coVerify {
-            repository.updateDownload(
-                match {
-                    it.id == 8L &&
-                    it.status == DownloadEntity.STATUS_QUEUED &&
-                    it.errorMessage == null
-                }
-            )
+            repository.requeueDownload(8, DownloadEntity.STATUS_FAILED)
         }
 
         controller.close()

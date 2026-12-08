@@ -57,7 +57,6 @@ class SegmentTransferEngine(
             if (alreadyPublished != null) {
                 val publishedBytes = alreadyPublished.length()
                 dao.updateProgress(download.id, publishedBytes, publishedBytes)
-                dao.updateStatus(download.id, DownloadEntity.STATUS_COMPLETED)
                 return@withContext alreadyPublished
             }
 
@@ -86,7 +85,20 @@ class SegmentTransferEngine(
                 updatedAt = System.currentTimeMillis(),
                 errorMessage = null
             )
-            dao.updateDownload(activeDownload)
+            if (dao.updateDownloadMetadata(
+                    id = activeDownload.id,
+                    totalBytes = activeDownload.totalBytes,
+                    supportsRange = activeDownload.supportsRange,
+                    etag = activeDownload.etag,
+                    lastModified = activeDownload.lastModified,
+                    contentEncoding = activeDownload.contentEncoding,
+                    mimeType = activeDownload.mimeType,
+                    connectionCount = activeDownload.connectionCount,
+                    updatedAt = activeDownload.updatedAt
+                ) != 1
+            ) {
+                throw CancellationException("Download is no longer active")
+            }
             var parts = prepareParts(
                 downloadId = download.id,
                 ranges = ranges,
@@ -104,7 +116,6 @@ class SegmentTransferEngine(
                     download.id
                 )
                 dao.updateProgress(download.id, 0L, 0L)
-                dao.updateStatus(download.id, DownloadEntity.STATUS_COMPLETED)
                 return@withContext result
             }
 
@@ -126,7 +137,20 @@ class SegmentTransferEngine(
                     connectionCount = 1,
                     updatedAt = System.currentTimeMillis()
                 )
-                dao.updateDownload(activeDownload)
+                if (dao.updateDownloadMetadata(
+                    id = activeDownload.id,
+                    totalBytes = activeDownload.totalBytes,
+                    supportsRange = activeDownload.supportsRange,
+                    etag = activeDownload.etag,
+                    lastModified = activeDownload.lastModified,
+                    contentEncoding = activeDownload.contentEncoding,
+                    mimeType = activeDownload.mimeType,
+                    connectionCount = activeDownload.connectionCount,
+                    updatedAt = activeDownload.updatedAt
+                ) != 1
+            ) {
+                throw CancellationException("Download is no longer active")
+            }
 
                 ranges = SegmentPlanner.create(
                     totalBytes = info.totalBytes,
@@ -183,7 +207,6 @@ class SegmentTransferEngine(
             // OkHttp cancellation can surface as IOException while a body read
             // is being interrupted. Preserve coroutine cancellation semantics.
             currentCoroutineContext().ensureActive()
-            dao.updateStatus(download.id, DownloadEntity.STATUS_FAILED)
             throw error
         }
     }

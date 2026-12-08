@@ -27,7 +27,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.Channel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -130,19 +130,21 @@ class DownloadQueueWorker(
                             finalStatus = DownloadEntity.STATUS_COMPLETED
                         )
                     } catch (cancelled: CancellationException) {
+                        // A cancellation without a user stop reason is a
+                        // WorkManager/process interruption: put the row back in
+                        // the durable queue so a later worker can recover it.
                         val stopStatus =
                             ActiveDownloadRegistry.consumeStopStatus(download.id)
+                                ?: DownloadEntity.STATUS_QUEUED
 
                         withContext(NonCancellable) {
                             controller.finishDownload(
                                 downloadId = download.id,
                                 finalStatus = stopStatus,
-                                errorMessage = if (
-                                    stopStatus == DownloadEntity.STATUS_CANCELLED
-                                ) {
-                                    "Download cancelled"
-                                } else {
-                                    "Download paused"
+                                errorMessage = when (stopStatus) {
+                                    DownloadEntity.STATUS_CANCELLED -> "Download cancelled"
+                                    DownloadEntity.STATUS_PAUSED -> "Download paused"
+                                    else -> null
                                 }
                             )
                         }

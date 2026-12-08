@@ -55,6 +55,44 @@ class DownloadRepository(
         return dao.claimQueuedDownload(id) == 1
     }
 
+    suspend fun recoverInterruptedDownloads(): Int {
+        return dao.recoverInterruptedDownloads()
+    }
+
+    suspend fun finishIfDownloading(
+        id: Long,
+        finalStatus: String,
+        errorMessage: String?
+    ): Boolean {
+        return dao.finishIfDownloading(id, finalStatus, errorMessage) == 1
+    }
+
+    suspend fun requeueDownload(id: Long, expectedStatus: String): Boolean {
+        return dao.requeueIfStatus(id, expectedStatus) == 1
+    }
+
+    suspend fun pauseIfPending(id: Long): Boolean {
+        return dao.pauseIfPending(id) == 1
+    }
+
+    suspend fun cancelIfPending(id: Long): Boolean {
+        return dao.cancelIfPending(id) == 1
+    }
+
+    suspend fun updateDownloadMetadata(download: DownloadEntity): Boolean {
+        return dao.updateDownloadMetadata(
+            id = download.id,
+            totalBytes = download.totalBytes,
+            supportsRange = download.supportsRange,
+            etag = download.etag,
+            lastModified = download.lastModified,
+            contentEncoding = download.contentEncoding,
+            mimeType = download.mimeType,
+            connectionCount = download.connectionCount,
+            updatedAt = download.updatedAt
+        ) == 1
+    }
+
     suspend fun updateStatusAndClearError(id: Long, status: String) {
         dao.updateStatusAndClearError(id, status)
     }

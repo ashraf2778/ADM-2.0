@@ -32,23 +32,15 @@ class DownloadController(
                 settingsStore.settings.first()
             )
 
+            // A newly-started worker owns recovery of rows left DOWNLOADING
+            // by a previous process/worker. The conditional SQL update avoids
+            // overwriting later user actions.
+            repository.recoverInterruptedDownloads()
+
             val pendingDownloads = repository.getDownloadsByStatuses(
-                listOf(
-                    DownloadEntity.STATUS_QUEUED,
-                    DownloadEntity.STATUS_DOWNLOADING
-                )
+                listOf(DownloadEntity.STATUS_QUEUED)
             )
-
-            for (download in pendingDownloads) {
-                if (download.status == DownloadEntity.STATUS_DOWNLOADING) {
-                    repository.updateStatus(
-                        download.id,
-                        DownloadEntity.STATUS_QUEUED
-                    )
-                }
-
-                scheduler.enqueue(download.id)
-            }
+            pendingDownloads.forEach { scheduler.enqueue(it.id) }
 
             settingsJob = scope.launch {
                 settingsStore.settings.collect { settings ->
@@ -124,21 +116,19 @@ class DownloadController(
             finalStatus == DownloadEntity.STATUS_COMPLETED ||
             finalStatus == DownloadEntity.STATUS_FAILED ||
             finalStatus == DownloadEntity.STATUS_PAUSED ||
-            finalStatus == DownloadEntity.STATUS_CANCELLED
+            finalStatus == DownloadEntity.STATUS_CANCELLED ||
+            finalStatus == DownloadEntity.STATUS_QUEUED
         ) {
             "Invalid final download status"
         }
 
         scheduler.complete(downloadId)
-
-        val download = repository.getDownload(downloadId) ?: return
-
-        repository.updateDownload(
-            download.copy(
-                status = finalStatus,
-                errorMessage = errorMessage,
-                updatedAt = System.currentTimeMillis()
-            )
+        // Only the worker that still owns a DOWNLOADING row may finalize it.
+        // A concurrent pause/cancel/retry must never be overwritten.
+        repository.finishIfDownloading(
+            downloadId,
+            finalStatus,
+            errorMessage
         )
     }
 
@@ -164,19 +154,8 @@ class DownloadController(
             "DownloadController must be initialized first"
         }
 
-        val download = repository.getDownload(downloadId) ?: return false
-
-        if (download.status != expectedStatus) {
-            return false
-        }
-
-        repository.updateDownload(
-            download.copy(
-                status = DownloadEntity.STATUS_QUEUED,
-                errorMessage = null,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
+        val changed = repository.requeueDownload(downloadId, expectedStatus)
+        if (!changed) return false
 
         scheduler.enqueue(downloadId)
         return true
@@ -196,18 +175,7 @@ class DownloadController(
         }
 
         scheduler.remove(downloadId)
-        val download = repository.getDownload(downloadId) ?: return
-
-        if (download.status == DownloadEntity.STATUS_QUEUED ||
-            download.status == DownloadEntity.STATUS_DOWNLOADING
-        ) {
-            repository.updateDownload(
-                download.copy(
-                    status = DownloadEntity.STATUS_PAUSED,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-        }
+        repository.pauseIfPending(downloadId)
     }
 
     suspend fun cancelDownload(downloadId: Long) {
@@ -224,14 +192,7 @@ class DownloadController(
         }
 
         scheduler.remove(downloadId)
-        val download = repository.getDownload(downloadId) ?: return
-
-        repository.updateDownload(
-            download.copy(
-                status = DownloadEntity.STATUS_CANCELLED,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
+        repository.cancelIfPending(downloadId)
     }
 
     suspend fun deleteDownload(downloadId: Long) {

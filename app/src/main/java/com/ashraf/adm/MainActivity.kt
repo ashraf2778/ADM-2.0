@@ -43,7 +43,6 @@ private val Green = Color(0xFF36D69A)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        DownloadWorkScheduler.enqueue(this)
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -92,27 +91,33 @@ private fun AdmHomeScreen() {
             val job = ActiveDownloadRegistry.requestStop(
                 id, DownloadEntity.STATUS_PAUSED
             )
-            job?.cancel(CancellationException("Paused by user"))
-            downloadDao.updateStatus(id, DownloadEntity.STATUS_PAUSED)
-            DownloadWorkScheduler.enqueue(downloadContext)
+            if (job != null) {
+                job.cancel(CancellationException("Paused by user"))
+            } else {
+                downloadDao.pauseIfPending(id)
+            }
         }
     }
 
     fun resumeItem(id: Long) {
         downloadScope.launch {
-            downloadDao.updateStatusAndClearError(
-                id, DownloadEntity.STATUS_QUEUED
-            )
-            DownloadWorkScheduler.enqueue(downloadContext)
+            if (downloadDao.requeueIfStatus(
+                    id, DownloadEntity.STATUS_PAUSED
+                ) == 1
+            ) {
+                DownloadWorkScheduler.enqueue(downloadContext)
+            }
         }
     }
 
     fun retryItem(id: Long) {
         downloadScope.launch {
-            downloadDao.updateStatusAndClearError(
-                id, DownloadEntity.STATUS_QUEUED
-            )
-            DownloadWorkScheduler.enqueue(downloadContext)
+            if (downloadDao.requeueIfStatus(
+                    id, DownloadEntity.STATUS_FAILED
+                ) == 1
+            ) {
+                DownloadWorkScheduler.enqueue(downloadContext)
+            }
         }
     }
 
@@ -121,9 +126,11 @@ private fun AdmHomeScreen() {
             val job = ActiveDownloadRegistry.requestStop(
                 id, DownloadEntity.STATUS_CANCELLED
             )
-            job?.cancel(CancellationException("Cancelled by user"))
-            downloadDao.updateStatus(id, DownloadEntity.STATUS_CANCELLED)
-            DownloadWorkScheduler.enqueue(downloadContext)
+            if (job != null) {
+                job.cancel(CancellationException("Cancelled by user"))
+            } else {
+                downloadDao.cancelIfPending(id)
+            }
         }
     }
 
