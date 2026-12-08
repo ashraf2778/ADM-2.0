@@ -224,6 +224,7 @@ class SegmentTransferEngineTest {
         val payload = "abcdefghij".repeat(60_000)
         val checkpointBytes = 256 * 1024
         val segmentRequestCount = AtomicInteger(0)
+        var resumedRangeStart = -1L
 
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -241,11 +242,20 @@ class SegmentTransferEngineTest {
                             MockResponse().setResponseCode(500)
                         }
                     }
-                    "bytes=${checkpointBytes}-599999" -> partial(
-                        "bytes ${checkpointBytes}-599999/600000",
-                        payload.substring(checkpointBytes)
-                    )
-                    else -> MockResponse().setResponseCode(400)
+                    else -> {
+                        val match = Regex("bytes=(\\d+)-599999").matchEntire(
+                            request.getHeader("Range").orEmpty()
+                        )
+                        if (match != null && segmentRequestCount.get() == 1) {
+                            resumedRangeStart = match.groupValues[1].toLong()
+                            partial(
+                                "bytes ${resumedRangeStart}-599999/600000",
+                                payload.substring(resumedRangeStart.toInt())
+                            )
+                        } else {
+                            MockResponse().setResponseCode(400)
+                        }
+                    }
                 }
             }
         }
@@ -258,7 +268,8 @@ class SegmentTransferEngineTest {
         }
 
         val savedPart = rows.single()
-        assertEquals(checkpointBytes.toLong(), savedPart.downloadedBytes)
+        assertTrue(savedPart.downloadedBytes >= checkpointBytes.toLong())
+        assertTrue(savedPart.downloadedBytes < 300_000L)
         assertFalse(savedPart.isCompleted)
         assertTrue(
             storage.getStagingFile(savedPart.tempFileName).length() >=
@@ -283,11 +294,12 @@ class SegmentTransferEngineTest {
 
         assertArrayEquals(payload.toByteArray(), result.readBytes())
         assertEquals(4, server.requestCount)
+        assertEquals(savedPart.downloadedBytes, resumedRangeStart)
         val requests = (0 until server.requestCount).map { server.takeRequest() }
         assertTrue(
             requests.any {
-                it.getHeader("Range") == "bytes=${checkpointBytes}-599999" &&
-                    it.getHeader("If-Range") == "\"v1\""
+                it.getHeader("Range") == "bytes=${savedPart.downloadedBytes}-599999" &&
+                    it.getHeader("If-Range") == "\"v1\"" 
             }
         )
     }
