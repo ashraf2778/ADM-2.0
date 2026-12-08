@@ -233,6 +233,65 @@ class SegmentTransferEngineTest {
     }
 
     @Test
+    fun changedEtagRejectsResumeAndPreservesOldCheckpoint() = runBlocking {
+        val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
+        storage.openStagingOutput(partFileName).use { it.write("abc".toByteArray()) }
+        rows += DownloadPartEntity(
+            id = 97L, downloadId = DOWNLOAD_ID, partIndex = 0,
+            startByte = 0L, endByte = 9L, downloadedBytes = 3L,
+            tempFileName = partFileName, isCompleted = false
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(206)
+                    .setHeader("Content-Range", "bytes 0-0/10")
+                    .setHeader("ETag", "\"v2\"")
+                    .setBody("a")
+        }
+
+        try {
+            engine.download(download().copy(etag = "\"v1\"", totalBytes = 10L), 1)
+            throw AssertionError("Changed ETag must reject resume")
+        } catch (error: java.io.IOException) {
+            assertTrue(error.message.orEmpty().contains("ETag has changed"))
+        }
+        assertEquals("abc", storage.getStagingFile(partFileName).readText())
+        assertEquals(3L, rows.single().downloadedBytes)
+        coVerify(exactly = 0) { dao.resetDownloadParts(DOWNLOAD_ID, any()) }
+    }
+
+    @Test
+    fun changedLastModifiedRejectsResumeAndPreservesOldCheckpoint() = runBlocking {
+        val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
+        storage.openStagingOutput(partFileName).use { it.write("abc".toByteArray()) }
+        rows += DownloadPartEntity(
+            id = 96L, downloadId = DOWNLOAD_ID, partIndex = 0,
+            startByte = 0L, endByte = 9L, downloadedBytes = 3L,
+            tempFileName = partFileName, isCompleted = false
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(206)
+                    .setHeader("Content-Range", "bytes 0-0/10")
+                    .setHeader("Last-Modified", "Wed, 02 Dec 2026 10:00:00 GMT")
+                    .setBody("a")
+        }
+
+        try {
+            engine.download(
+                download().copy(lastModified = "Tue, 01 Dec 2026 10:00:00 GMT", totalBytes = 10L),
+                1
+            )
+            throw AssertionError("Changed Last-Modified must reject resume")
+        } catch (error: java.io.IOException) {
+            assertTrue(error.message.orEmpty().contains("Last-Modified has changed"))
+        }
+        assertEquals("abc", storage.getStagingFile(partFileName).readText())
+        assertEquals(3L, rows.single().downloadedBytes)
+        coVerify(exactly = 0) { dao.resetDownloadParts(DOWNLOAD_ID, any()) }
+    }
+
+    @Test
     fun missingValidatorDisablesParallelRangeRequests() = runBlocking {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
