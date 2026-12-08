@@ -19,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -26,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,8 +76,11 @@ private fun AdmHomeScreen() {
     val downloadDao = remember(downloadContext) {
         DownloadDatabaseProvider.getDatabase(downloadContext).downloadDao()
     }
+    val storageDirectories = remember(downloadContext) {
+        StorageDirectories.create(downloadContext)
+    }
     val downloadStorage = remember(downloadContext) {
-        DownloadStorage(StorageResolver(StorageDirectories.create(downloadContext)))
+        DownloadStorage(StorageResolver(storageDirectories))
     }
     val downloads by downloadDao.observeAllDownloads()
         .collectAsState(initial = emptyList())
@@ -183,9 +190,7 @@ private fun AdmHomeScreen() {
                         selected = selectedTab == name,
                         onClick = {
                             selectedTab = name
-                            if (name != "Downloads") {
-                                message = "$name section will be added in a later step"
-                            }
+                            message = null
                         },
                         icon = {
                             Text(symbol, fontSize = 21.sp)
@@ -205,12 +210,14 @@ private fun AdmHomeScreen() {
             }
         }
     ) { padding ->
+        if (selectedTab == "Downloads") {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Background)
                 .padding(padding)
                 .padding(horizontal = 18.dp)
+                .verticalScroll(rememberScrollState())
         ) {
             Spacer(Modifier.height(18.dp))
 
@@ -457,7 +464,7 @@ private fun AdmHomeScreen() {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .heightIn(min = 220.dp)
                         .background(Panel, RoundedCornerShape(18.dp)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -495,17 +502,13 @@ private fun AdmHomeScreen() {
                     }
                 }
             } else {
-                LazyColumn(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(10.dp),
+                        .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(
-                        items = visibleDownloads,
-                        key = { it.id }
-                    ) { download ->
+                    visibleDownloads.forEach { download ->
                         DownloadListItem(
                             download = download,
                             onPause = { pauseItem(download.id) },
@@ -519,6 +522,95 @@ private fun AdmHomeScreen() {
             }
             Spacer(Modifier.height(14.dp))
         }
+        } else {
+            when (selectedTab) {
+                "Files" -> FilesTab(directory = storageDirectories.downloads)
+                "Browser" -> SectionTab(
+                    title = "Browser",
+                    description = "The built-in browser is not implemented yet. Add a direct HTTP or HTTPS link from the Downloads tab."
+                )
+                "Settings" -> SectionTab(
+                    title = "Settings",
+                    description = "Download settings controls are not implemented yet."
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilesTab(directory: File) {
+    var files by remember(directory) { mutableStateOf(emptyList<File>()) }
+
+    LaunchedEffect(directory) {
+        while (true) {
+            files = directory.listFiles()
+                ?.filter { it.isFile && !it.name.startsWith(".") }
+                ?.sortedByDescending { it.lastModified() }
+                .orEmpty()
+            delay(1_000L)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Background)
+            .padding(20.dp)
+    ) {
+        Text("Downloaded files", color = White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("Files saved by ADM 2.0", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(6.dp))
+        Text(directory.absolutePath, color = Muted, fontSize = 10.sp)
+        Spacer(Modifier.height(18.dp))
+
+        if (files.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("No downloaded files yet", color = Muted, textAlign = TextAlign.Center)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(files, key = { it.absolutePath }) { file ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Panel, RoundedCornerShape(12.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(file.name, color = White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${formatDownloadBytes(file.length())} • ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))}",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTab(title: String, description: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Background)
+            .padding(20.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(title, color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Text(description, color = Muted, fontSize = 14.sp, textAlign = TextAlign.Center, lineHeight = 21.sp)
     }
 }
 
