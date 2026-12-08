@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 import java.io.IOException
@@ -96,7 +97,7 @@ class DownloadQueueRunnerTest {
 
         DownloadQueueRunner(controller, engine, settingsStore()).run()
 
-        assert(attempts == 3)
+        assertEquals(3, attempts)
         coVerify(exactly = 3) { engine.download(item, any()) }
         coVerify(exactly = 1) {
             controller.finishDownload(104L, DownloadEntity.STATUS_COMPLETED, null)
