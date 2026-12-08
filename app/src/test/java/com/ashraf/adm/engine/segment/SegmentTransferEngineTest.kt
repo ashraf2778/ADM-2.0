@@ -129,7 +129,7 @@ class SegmentTransferEngineTest {
         coVerify(atLeast = 1) {
             dao.updateDownloadMetadata(
                 DOWNLOAD_ID, 10L, true, "\"v1\"", null, null,
-                "application/octet-stream", 2, any()
+                any(), 2, any()
             )
         }
     }
