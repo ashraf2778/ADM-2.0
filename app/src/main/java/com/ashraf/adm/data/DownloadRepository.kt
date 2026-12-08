@@ -28,6 +28,12 @@ class DownloadRepository(
         return dao.getDownload(id)
     }
 
+    suspend fun getDownloadsByStatuses(
+        statuses: List<String>
+    ): List<DownloadEntity> {
+        return dao.getDownloadsByStatuses(statuses)
+    }
+
     suspend fun updateDownload(
         download: DownloadEntity
     ) {
