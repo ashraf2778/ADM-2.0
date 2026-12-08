@@ -1,6 +1,7 @@
 package com.ashraf.adm
 
 import android.os.Bundle
+import android.os.SystemClock
 import com.ashraf.adm.worker.DownloadWorkScheduler
 import com.ashraf.adm.controller.ActiveDownloadRegistry
 import kotlinx.coroutines.CancellationException
@@ -623,6 +624,27 @@ private fun DownloadListItem(
     onCancel: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var speedBytesPerSecond by remember(download.id) { mutableLongStateOf(0L) }
+    var lastSampleBytes by remember(download.id) { mutableLongStateOf(download.downloadedBytes) }
+    var lastSampleAt by remember(download.id) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+
+    LaunchedEffect(download.id, download.downloadedBytes, download.status) {
+        val now = SystemClock.elapsedRealtime()
+        if (download.status == DownloadEntity.STATUS_DOWNLOADING) {
+            val elapsed = (now - lastSampleAt).coerceAtLeast(1L)
+            val received = (download.downloadedBytes - lastSampleBytes).coerceAtLeast(0L)
+            speedBytesPerSecond = if (received > 0L) {
+                received * 1_000L / elapsed
+            } else {
+                0L
+            }
+        } else {
+            speedBytesPerSecond = 0L
+        }
+        lastSampleBytes = download.downloadedBytes
+        lastSampleAt = now
+    }
+
     val progress = if (download.totalBytes > 0L) {
         (download.downloadedBytes.toFloat() / download.totalBytes.toFloat())
             .coerceIn(0f, 1f)
@@ -687,15 +709,29 @@ private fun DownloadListItem(
         }
 
         Spacer(Modifier.height(7.dp))
-        Text(
-            if (download.totalBytes > 0L) {
-                "${formatDownloadBytes(download.downloadedBytes)} / ${formatDownloadBytes(download.totalBytes)}"
-            } else {
-                "${formatDownloadBytes(download.downloadedBytes)} downloaded"
-            },
-            color = Muted,
-            fontSize = 11.sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (download.totalBytes > 0L) {
+                    "${formatDownloadBytes(download.downloadedBytes)} / ${formatDownloadBytes(download.totalBytes)}"
+                } else {
+                    "${formatDownloadBytes(download.downloadedBytes)} downloaded"
+                },
+                modifier = Modifier.weight(1f),
+                color = Muted,
+                fontSize = 11.sp
+            )
+            if (download.status == DownloadEntity.STATUS_DOWNLOADING) {
+                Text(
+                    "↓ ${formatDownloadBytes(speedBytesPerSecond)}/s",
+                    color = Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
 
         download.errorMessage?.takeIf { it.isNotBlank() }?.let { error ->
             Spacer(Modifier.height(5.dp))
