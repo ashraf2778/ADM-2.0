@@ -508,8 +508,27 @@ private fun AdmHomeScreen(initialUrl: String? = null) {
                         DownloadListItem(
                             download = download,
                             onOpenLink = {
-                                browserUrl = download.url
-                                selectedTab = "Browser"
+                                if (download.status == DownloadEntity.STATUS_COMPLETED) {
+                                    val expectedName = download.fileName
+                                    val expectedBase = File(expectedName).nameWithoutExtension
+                                    val expectedExtension = File(expectedName).extension
+                                    val completedFile = storageDirectories.downloads.listFiles()
+                                        ?.firstOrNull { candidate ->
+                                            candidate.isFile && (
+                                                candidate.name == expectedName ||
+                                                (candidate.nameWithoutExtension.startsWith("$expectedBase (") &&
+                                                    candidate.extension.equals(expectedExtension, ignoreCase = true))
+                                            )
+                                        }
+                                    if (completedFile != null) {
+                                        openDownloadedFile(downloadContext, completedFile)
+                                    } else {
+                                        message = "Completed file was not found in the ADM Downloads folder."
+                                    }
+                                } else {
+                                    browserUrl = download.url
+                                    selectedTab = "Browser"
+                                }
                             },
                             onPause = { pauseItem(download.id) },
                             onResume = { resumeItem(download.id) },
