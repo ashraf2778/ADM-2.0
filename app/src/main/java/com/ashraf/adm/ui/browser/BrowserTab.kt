@@ -117,7 +117,7 @@ fun BrowserTab(
                 override fun onShowFileChooser(
                     webView: WebView?,
                     callback: android.webkit.ValueCallback<Array<Uri>>?,
-                    params: FileChooserParams?
+                    params: WebChromeClient.FileChooserParams?
                 ): Boolean {
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = callback
@@ -172,7 +172,8 @@ fun BrowserTab(
                     address = url.orEmpty()
                     isLoading = false
                     progress = 100
-                    { canGoBack = view?.canGoBack() == true; canGoForward = view?.canGoForward() == true }
+                    canGoBack = view?.canGoBack() == true
+                    canGoForward = view?.canGoForward() == true
                 }
 
                 override fun onReceivedError(
