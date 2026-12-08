@@ -1,8 +1,8 @@
 package com.ashraf.adm.controller
 
-import com.ashraf.adm.data.DownloadEntity
-import com.ashraf.adm.data.DownloadRepository
-import com.ashraf.adm.data.DownloadSettingsStore
+import com.ashraf.adm.data.entity.DownloadEntity
+import com.ashraf.adm.data.repository.DownloadRepository
+import com.ashraf.adm.data.settings.DownloadSettingsStore
 import com.ashraf.adm.scheduler.DownloadScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

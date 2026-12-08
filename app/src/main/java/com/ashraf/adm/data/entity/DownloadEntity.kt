@@ -1,4 +1,4 @@
-package com.ashraf.adm.data
+package com.ashraf.adm.data.entity
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -10,7 +10,8 @@ data class DownloadEntity(
 
     val url: String,
     val fileName: String,
-    val destinationPath: String,
+    val destinationType: String = DESTINATION_APP_DOWNLOADS,
+    val destinationUri: String? = null,
 
     val totalBytes: Long = -1L,
     val downloadedBytes: Long = 0L,
@@ -20,6 +21,7 @@ data class DownloadEntity(
     val supportsRange: Boolean = false,
     val etag: String? = null,
     val lastModified: String? = null,
+    val contentEncoding: String? = null,
 
     val mimeType: String? = null,
 
@@ -30,6 +32,8 @@ data class DownloadEntity(
     val errorMessage: String? = null
 ) {
     companion object {
+        const val DESTINATION_APP_DOWNLOADS = "APP_DOWNLOADS"
+
         const val STATUS_QUEUED = "QUEUED"
         const val STATUS_DOWNLOADING = "DOWNLOADING"
         const val STATUS_PAUSED = "PAUSED"

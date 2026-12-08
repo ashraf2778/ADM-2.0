@@ -1,4 +1,7 @@
-package com.ashraf.adm.data
+package com.ashraf.adm.data.dao
+
+import com.ashraf.adm.data.entity.DownloadPartEntity
+import com.ashraf.adm.data.entity.DownloadEntity
 
 import androidx.room.Dao
 import androidx.room.Insert
@@ -57,10 +60,10 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteDownload(id: Long)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertParts(parts: List<DownloadPartEntity>)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPart(part: DownloadPartEntity)
 
     @Update

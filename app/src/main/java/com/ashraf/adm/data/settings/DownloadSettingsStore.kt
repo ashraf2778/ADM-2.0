@@ -1,4 +1,4 @@
-package com.ashraf.adm.data
+package com.ashraf.adm.data.settings
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit

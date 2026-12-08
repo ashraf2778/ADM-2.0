@@ -1,6 +1,6 @@
 package com.ashraf.adm.scheduler
 
-import com.ashraf.adm.data.DownloadSettings
+import com.ashraf.adm.data.settings.DownloadSettings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test

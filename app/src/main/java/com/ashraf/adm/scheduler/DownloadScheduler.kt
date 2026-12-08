@@ -1,6 +1,6 @@
 package com.ashraf.adm.scheduler
 
-import com.ashraf.adm.data.DownloadSettings
+import com.ashraf.adm.data.settings.DownloadSettings
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 

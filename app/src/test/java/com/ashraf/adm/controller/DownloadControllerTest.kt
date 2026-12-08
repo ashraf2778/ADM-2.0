@@ -1,9 +1,9 @@
 package com.ashraf.adm.controller
 
-import com.ashraf.adm.data.DownloadEntity
-import com.ashraf.adm.data.DownloadRepository
-import com.ashraf.adm.data.DownloadSettings
-import com.ashraf.adm.data.DownloadSettingsStore
+import com.ashraf.adm.data.entity.DownloadEntity
+import com.ashraf.adm.data.repository.DownloadRepository
+import com.ashraf.adm.data.settings.DownloadSettings
+import com.ashraf.adm.data.settings.DownloadSettingsStore
 import com.ashraf.adm.scheduler.DownloadScheduler
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -30,7 +30,7 @@ class DownloadControllerTest {
         id = id,
         url = "https://example.com/file.zip",
         fileName = "file.zip",
-        destinationPath = "/downloads/file.zip",
+        destinationType = DownloadEntity.DESTINATION_APP_DOWNLOADS,
         status = status
     )
 

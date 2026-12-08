@@ -1,4 +1,4 @@
-package com.ashraf.adm.data
+package com.ashraf.adm.data.entity
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -35,7 +35,7 @@ data class DownloadPartEntity(
 
     val downloadedBytes: Long = 0L,
 
-    val tempFilePath: String,
+    val tempFileName: String,
 
     val isCompleted: Boolean = false,
 

@@ -1,4 +1,4 @@
-package com.ashraf.adm.data
+package com.ashraf.adm.data.settings
 
 data class DownloadSettings(
     val maxConcurrentDownloads: Int = 3,

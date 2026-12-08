@@ -1,4 +1,4 @@
-package com.ashraf.adm.data
+package com.ashraf.adm.data.database
 
 import android.content.Context
 import androidx.room.Room

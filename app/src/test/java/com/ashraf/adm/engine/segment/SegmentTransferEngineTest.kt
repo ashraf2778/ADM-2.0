@@ -1,0 +1,251 @@
+package com.ashraf.adm.engine.segment
+
+import com.ashraf.adm.data.dao.DownloadDao
+import com.ashraf.adm.data.entity.DownloadEntity
+import com.ashraf.adm.data.entity.DownloadPartEntity
+import com.ashraf.adm.engine.network.HttpResourceInspector
+import com.ashraf.adm.engine.storage.DownloadStorage
+import com.ashraf.adm.engine.storage.StorageDirectories
+import com.ashraf.adm.engine.storage.StorageResolver
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class SegmentTransferEngineTest {
+    private lateinit var server: MockWebServer
+    private lateinit var root: File
+    private lateinit var storage: DownloadStorage
+    private lateinit var dao: DownloadDao
+    private lateinit var engine: SegmentTransferEngine
+    private val rows = mutableListOf<DownloadPartEntity>()
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        root = java.nio.file.Files.createTempDirectory("adm-engine-test").toFile()
+        val downloads = File(root, "Downloads").apply { mkdirs() }
+        val staging = File(root, "staging").apply { mkdirs() }
+        storage = DownloadStorage(
+            StorageResolver(StorageDirectories(downloads, staging))
+        )
+        dao = mockk()
+        rows.clear()
+
+        coEvery { dao.getParts(DOWNLOAD_ID) } answers {
+            synchronized(rows) { rows.sortedBy { it.partIndex }.toList() }
+        }
+        coEvery { dao.resetDownloadParts(DOWNLOAD_ID, any()) } coAnswers {
+            val supplied = secondArg<List<DownloadPartEntity>>()
+            synchronized(rows) {
+                rows.clear()
+                rows.addAll(supplied.mapIndexed { index, part -> part.copy(id = index + 1L) })
+            }
+            Unit
+        }
+        coEvery {
+            dao.updatePartProgress(any(), any(), any(), any())
+        } coAnswers {
+            val id = firstArg<Long>()
+            val bytes = secondArg<Long>()
+            val completed = thirdArg<Boolean>()
+            synchronized(rows) {
+                val index = rows.indexOfFirst { it.id == id }
+                if (index >= 0) {
+                    rows[index] = rows[index].copy(
+                        downloadedBytes = bytes,
+                        isCompleted = completed
+                    )
+                }
+            }
+        }
+        coEvery { dao.updateDownload(any()) } returns Unit
+        coEvery { dao.updateProgress(any(), any(), any(), any()) } returns Unit
+        coEvery { dao.updateStatus(any(), any(), any()) } returns Unit
+
+        val client = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        engine = SegmentTransferEngine(
+            dao = dao,
+            inspector = HttpResourceInspector(client),
+            storage = storage,
+            client = client
+        )
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun parallelRangesAreMergedInByteOrderAndPublished() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/10", "a")
+                    "bytes=0-4" -> partial("bytes 0-4/10", "abcde")
+                    "bytes=5-9" -> partial("bytes 5-9/10", "fghij")
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 2)
+
+        assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
+        assertEquals(3, server.requestCount)
+        coVerify { dao.updateStatus(DOWNLOAD_ID, DownloadEntity.STATUS_COMPLETED, any()) }
+    }
+
+    @Test
+    fun ignoredRangeFallsBackToOneFullResponse() = runBlocking {
+        val probeCount = AtomicInteger(0)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val range = request.getHeader("Range")
+                return when {
+                    range == "bytes=0-0" -> {
+                        probeCount.incrementAndGet()
+                        partial("bytes 0-0/10", "a")
+                    }
+                    range != null -> full("abcdefghij")
+                    else -> full("abcdefghij")
+                }
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 2)
+
+        assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
+        assertEquals(2, probeCount.get())
+        assertTrue(server.takeRequest().getHeader("Range") == "bytes=0-0")
+        val remaining = (1 until server.requestCount).map { server.takeRequest() }
+        assertTrue(remaining.any { it.getHeader("Range") == null })
+        assertEquals(1, rows.size)
+        assertTrue(rows.single().isCompleted)
+    }
+
+    @Test
+    fun resumesFromDurableCheckpointUsingIfRange() = runBlocking {
+        val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
+        storage.openStagingOutput(partFileName).use { it.write("abc".toByteArray()) }
+        rows += DownloadPartEntity(
+            id = 99L,
+            downloadId = DOWNLOAD_ID,
+            partIndex = 0,
+            startByte = 0L,
+            endByte = 9L,
+            downloadedBytes = 3L,
+            tempFileName = partFileName,
+            isCompleted = false
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/10", "a")
+                    "bytes=3-9" -> partial("bytes 3-9/10", "defghij")
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 1)
+
+        assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
+        val requests = listOf(server.takeRequest(), server.takeRequest())
+        val resumed = requests.first { it.getHeader("Range") == "bytes=3-9" }
+        assertEquals("\"v1\"", resumed.getHeader("If-Range"))
+    }
+
+    @Test
+    fun missingValidatorDisablesParallelRangeRequests() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return if (request.getHeader("Range") == "bytes=0-0") {
+                    MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-0/4")
+                        .setBody("a")
+                } else {
+                    full("data")
+                }
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 8)
+
+        assertArrayEquals("data".toByteArray(), result.readBytes())
+        val requests = (0 until server.requestCount).map { server.takeRequest() }
+        assertEquals(2, requests.size)
+        assertTrue(requests.any { it.getHeader("Range") == null })
+        assertFalse(requests.any { it.getHeader("Range")?.startsWith("bytes=0-") == true && it.getHeader("Range") != "bytes=0-0" })
+    }
+
+    @Test
+    fun cancellationStopsAnInFlightSegmentRequest() = runBlocking {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/10", "a")
+                    else -> MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-9/10")
+                        .setHeader("ETag", "\"v1\"")
+                        .setBody("abcdefghij")
+                        .setBodyDelay(5, TimeUnit.SECONDS)
+                }
+            }
+        }
+
+        val job = async { engine.download(download(), requestedConnections = 1) }
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+    }
+
+    private fun download() = DownloadEntity(
+        id = DOWNLOAD_ID,
+        url = server.url("/file").toString(),
+        fileName = "engine-result.bin"
+    )
+
+    private fun partial(contentRange: String, body: String) = MockResponse()
+        .setResponseCode(206)
+        .setHeader("Content-Range", contentRange)
+        .setHeader("ETag", "\"v1\"")
+        .setBody(body)
+
+    private fun full(body: String) = MockResponse()
+        .setResponseCode(200)
+        .setHeader("ETag", "\"v1\"")
+        .setBody(body)
+
+    companion object {
+        private const val DOWNLOAD_ID = 42L
+    }
+}
