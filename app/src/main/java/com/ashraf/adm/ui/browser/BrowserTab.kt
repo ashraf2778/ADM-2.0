@@ -21,14 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,7 +31,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.launch
 
 private val BrowserBackground = Color(0xFF0B1020)
 private val BrowserPanel = Color(0xFF151D31)
@@ -57,7 +48,6 @@ fun BrowserTab(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val queueCallback by rememberUpdatedState(onQueueDownload)
     val messageCallback by rememberUpdatedState(onMessage)
 
@@ -174,14 +164,14 @@ fun BrowserTab(
                     address = url.orEmpty()
                     isLoading = true
                     progress = 0
-                    refreshNavigationState(view)
+                    { canGoBack = view?.canGoBack() == true; canGoForward = view?.canGoForward() == true }
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     address = url.orEmpty()
                     isLoading = false
                     progress = 100
-                    refreshNavigationState(view)
+                    { canGoBack = view?.canGoBack() == true; canGoForward = view?.canGoForward() == true }
                 }
 
                 override fun onReceivedError(
@@ -239,17 +229,6 @@ fun BrowserTab(
         }
     }
 
-    LaunchedEffect(desktopMode, webView) {
-        webView.settings.userAgentString = if (desktopMode) {
-            DESKTOP_USER_AGENT
-        } else {
-            WebSettings.getDefaultUserAgent(context)
-        }
-        webView.settings.useWideViewPort = desktopMode
-        webView.settings.loadWithOverviewMode = desktopMode
-        webView.reload()
-    }
-
     BackHandler(enabled = canGoBack) {
         webViewRef?.takeIf { it.canGoBack() }?.goBack()
     }
@@ -279,16 +258,16 @@ fun BrowserTab(
                 )
             }
             IconButton(onClick = { webView.reload() }, enabled = address.isNotBlank()) {
-                Icon(Icons.Default.Refresh, "Reload", tint = BrowserText)
+                Text("↻", color = BrowserText, style = MaterialTheme.typography.titleLarge)
             }
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Default.MoreVert, "Browser menu", tint = BrowserText)
+                    Text("⋮", color = BrowserText, style = MaterialTheme.typography.titleLarge)
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(
                         text = { Text(if (desktopMode) "Mobile site" else "Desktop site") },
-                        onClick = { desktopMode = !desktopMode; menuExpanded = false }
+                        onClick = { desktopMode = !desktopMode; webView.settings.userAgentString = if (desktopMode) DESKTOP_USER_AGENT else WebSettings.getDefaultUserAgent(context); webView.settings.useWideViewPort = desktopMode; webView.settings.loadWithOverviewMode = desktopMode; webView.reload(); menuExpanded = false }
                     )
                     DropdownMenuItem(
                         text = { Text("Copy page link") },
@@ -321,7 +300,7 @@ fun BrowserTab(
             modifier = Modifier.fillMaxWidth().background(BrowserPanel, RoundedCornerShape(16.dp)).padding(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Search, null, tint = BrowserMuted, modifier = Modifier.padding(start = 7.dp))
+            Text("⌕", color = BrowserMuted, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 7.dp))
             androidx.compose.material3.OutlinedTextField(
                 value = address,
                 onValueChange = { address = it },
@@ -347,7 +326,7 @@ fun BrowserTab(
                 address = target
                 webView.loadUrl(target)
             }) {
-                Icon(Icons.Default.ArrowForward, "Go", tint = BrowserAccent)
+                Text("➜", color = BrowserAccent, style = MaterialTheme.typography.titleLarge)
             }
         }
 
@@ -367,20 +346,10 @@ fun BrowserTab(
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BrowserControl("Back", canGoBack, { webView.goBack() }) {
-                Icon(Icons.Default.ArrowBack, null, tint = BrowserText)
-            }
-            BrowserControl("Forward", canGoForward, { webView.goForward() }) {
-                Icon(Icons.Default.ArrowForward, null, tint = BrowserText)
-            }
-            BrowserControl("Home", true, { webView.loadUrl(BROWSER_HOME) }) {
-                Icon(Icons.Default.Home, null, tint = BrowserText)
-            }
-            BrowserControl("Stop", isLoading, { webView.stopLoading(); isLoading = false }) {
-                Icon(Icons.Default.Close, null, tint = BrowserText)
-            }
-            Spacer(Modifier.weight(1f))
-            Text(if (desktopMode) "Desktop" else "Mobile", color = BrowserMuted, style = MaterialTheme.typography.labelSmall)
+            BrowserControl("Back", "‹", canGoBack) { webView.goBack() }
+            BrowserControl("Forward", "›", canGoForward) { webView.goForward() }
+            BrowserControl("Home", "⌂", true) { webView.loadUrl(BROWSER_HOME) }
+            BrowserControl("Stop", "×", isLoading) { webView.stopLoading(); isLoading = false }
         }
 
         AndroidView(
@@ -392,18 +361,9 @@ fun BrowserTab(
 }
 
 @Composable
-private fun BrowserControl(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    icon: @Composable () -> Unit
-) {
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(42.dp).background(BrowserPanel, CircleShape)
-    ) {
-        icon()
+private fun BrowserControl(label: String, symbol: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(42.dp).background(BrowserPanel, CircleShape)) {
+        Text(symbol, color = BrowserText, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -422,10 +382,6 @@ private fun normalizeAddress(input: String): String {
     return if (parsed.host.isNullOrBlank()) {
         "https://www.google.com/search?q=" + Uri.encode(value)
     } else candidate
-}
-
-private fun refreshNavigationState(view: WebView?) {
-    // State is refreshed by WebChromeClient progress callbacks and page lifecycle callbacks.
 }
 
 private val DOWNLOAD_EXTENSIONS = setOf(
