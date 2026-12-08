@@ -5,6 +5,7 @@ import com.ashraf.adm.controller.DownloadController
 import com.ashraf.adm.data.entity.DownloadEntity
 import com.ashraf.adm.data.settings.DownloadSettingsStore
 import com.ashraf.adm.engine.segment.SegmentTransferEngine
+import com.ashraf.adm.engine.network.HttpStatusException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -40,7 +41,8 @@ internal class DownloadQueueRunner(
                 return
             } catch (error: IOException) {
                 lastError = error
-                if (attempt == MAX_DOWNLOAD_ATTEMPTS) break
+                val retryable = (error as? HttpStatusException)?.isRetryable ?: true
+                if (!retryable || attempt == MAX_DOWNLOAD_ATTEMPTS) break
                 delay(RETRY_DELAY_MS * attempt)
             }
         }

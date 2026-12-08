@@ -6,6 +6,7 @@ import com.ashraf.adm.data.entity.DownloadEntity
 import com.ashraf.adm.data.settings.DownloadSettings
 import com.ashraf.adm.data.settings.DownloadSettingsStore
 import com.ashraf.adm.engine.segment.SegmentTransferEngine
+import com.ashraf.adm.engine.network.HttpStatusException
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -108,6 +109,61 @@ class DownloadQueueRunnerTest {
             controller.finishDownload(104L, DownloadEntity.STATUS_FAILED, any())
         }
         coVerify(exactly = 1) { controller.releaseDownloadSlot(104L) }
+    }
+
+    @Test
+    fun permanentHttp404FailsImmediatelyWithoutRetry() = runTest {
+        val controller = mockk<DownloadController>()
+        val engine = mockk<SegmentTransferEngine>()
+        val item = download(105)
+
+        coEvery { controller.acquireNextDownload() } returnsMany listOf(item, null)
+        coEvery { controller.isDownloadRunning(105L) } returns true
+        coEvery { controller.finishDownload(any(), any(), any()) } just Runs
+        coEvery { controller.releaseDownloadSlot(any()) } just Runs
+        coEvery { engine.download(item, any()) } throws HttpStatusException(404)
+
+        DownloadQueueRunner(controller, engine, settingsStore()).run()
+
+        coVerify(exactly = 1) { engine.download(item, any()) }
+        coVerify(exactly = 1) {
+            controller.finishDownload(
+                105L,
+                DownloadEntity.STATUS_FAILED,
+                "Server returned HTTP 404"
+            )
+        }
+        coVerify(exactly = 1) { controller.releaseDownloadSlot(105L) }
+    }
+
+    @Test
+    fun retryableHttp503RetriesAndCanComplete() = runTest {
+        val controller = mockk<DownloadController>()
+        val engine = mockk<SegmentTransferEngine>()
+        val item = download(106)
+        var attempts = 0
+
+        coEvery { controller.acquireNextDownload() } returnsMany listOf(item, null)
+        coEvery { controller.isDownloadRunning(106L) } returns true
+        coEvery { controller.finishDownload(any(), any(), any()) } just Runs
+        coEvery { controller.releaseDownloadSlot(any()) } just Runs
+        coEvery { engine.download(item, any()) } coAnswers {
+            attempts++
+            if (attempts < 3) throw HttpStatusException(503)
+            File("http-retried-download.bin")
+        }
+
+        DownloadQueueRunner(controller, engine, settingsStore()).run()
+
+        assertEquals(3, attempts)
+        coVerify(exactly = 3) { engine.download(item, any()) }
+        coVerify(exactly = 1) {
+            controller.finishDownload(106L, DownloadEntity.STATUS_COMPLETED, null)
+        }
+        coVerify(exactly = 0) {
+            controller.finishDownload(106L, DownloadEntity.STATUS_FAILED, any())
+        }
+        coVerify(exactly = 1) { controller.releaseDownloadSlot(106L) }
     }
 
     @Test

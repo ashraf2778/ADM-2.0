@@ -32,7 +32,7 @@ class HttpResourceInspector(
         return client.newCall(request).awaitResponse().use { response ->
             val code = response.code
             if (code != 206 && code != 200 && code != 416) {
-                throw IOException("Server returned HTTP $code")
+                throw HttpStatusException(code)
             }
 
             val contentRange = response.header("Content-Range")

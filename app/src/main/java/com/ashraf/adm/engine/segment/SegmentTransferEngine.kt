@@ -5,6 +5,7 @@ import com.ashraf.adm.data.entity.DownloadEntity
 import com.ashraf.adm.data.entity.DownloadPartEntity
 import com.ashraf.adm.engine.network.HttpResourceInfo
 import com.ashraf.adm.engine.network.HttpResourceInspector
+import com.ashraf.adm.engine.network.HttpStatusException
 import com.ashraf.adm.engine.storage.DownloadStorage
 import java.io.File
 import java.io.FileInputStream
@@ -383,7 +384,7 @@ class SegmentTransferEngine(
 
             if (rangeEnabled) {
                 if (response.code != 206) {
-                    throw IOException("Range request failed: HTTP ${response.code}")
+                    throw HttpStatusException(response.code)
                 }
                 validateContentRange(
                     response.header("Content-Range"),
@@ -392,7 +393,7 @@ class SegmentTransferEngine(
                     info.totalBytes
                 )
             } else if (response.code != 200) {
-                throw IOException("Server returned HTTP ${response.code}")
+                throw HttpStatusException(response.code)
             }
 
             validateResponseIdentity(response, info)
