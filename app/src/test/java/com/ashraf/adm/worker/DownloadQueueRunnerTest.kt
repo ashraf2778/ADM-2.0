@@ -60,6 +60,8 @@ class DownloadQueueRunnerTest {
 
         DownloadQueueRunner(controller, engine, settingsStore()).run()
 
+        coVerify(exactly = 3) { engine.download(match { it.id == 101L }, any()) }
+        coVerify(exactly = 1) { engine.download(match { it.id == 102L }, any()) }
         coVerify(exactly = 1) {
             controller.finishDownload(
                 101L,
