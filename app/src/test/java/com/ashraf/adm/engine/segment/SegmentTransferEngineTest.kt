@@ -196,6 +196,43 @@ class SegmentTransferEngineTest {
     }
 
     @Test
+    fun resumeTruncatesUncheckpointedTailBeforeAppending() = runBlocking {
+        val partFileName = "adm_${DOWNLOAD_ID}_part_0.tmp"
+
+        // Simulate process death after bytes reached disk but before Room's
+        // last durable checkpoint was advanced.
+        storage.openStagingOutput(partFileName).use {
+            it.write("abcdefg".toByteArray())
+        }
+        rows += DownloadPartEntity(
+            id = 98L,
+            downloadId = DOWNLOAD_ID,
+            partIndex = 0,
+            startByte = 0L,
+            endByte = 9L,
+            downloadedBytes = 3L,
+            tempFileName = partFileName,
+            isCompleted = false
+        )
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/10", "a")
+                    "bytes=3-9" -> partial("bytes 3-9/10", "defghij")
+                    else -> MockResponse().setResponseCode(400)
+                }
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 1)
+
+        assertArrayEquals("abcdefghij".toByteArray(), result.readBytes())
+        val requests = listOf(server.takeRequest(), server.takeRequest())
+        assertTrue(requests.any { it.getHeader("Range") == "bytes=3-9" })
+    }
+
+    @Test
     fun missingValidatorDisablesParallelRangeRequests() = runBlocking {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
