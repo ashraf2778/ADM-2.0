@@ -1,6 +1,17 @@
 package com.ashraf.adm.engine.segment
 
 import com.ashraf.adm.data.dao.DownloadDao
+import com.ashraf.adm.controller.DownloadController
+import com.ashraf.adm.data.settings.DownloadSettings
+import com.ashraf.adm.data.settings.DownloadSettingsStore
+import com.ashraf.adm.worker.DownloadQueueRunner
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.just
+import io.mockk.Runs
+import io.mockk.mockk
+import kotlinx.coroutines.flow.flowOf
 import com.ashraf.adm.data.entity.DownloadEntity
 import com.ashraf.adm.data.entity.DownloadPartEntity
 import com.ashraf.adm.engine.network.HttpResourceInspector
@@ -524,6 +535,117 @@ class SegmentTransferEngineTest {
                     it.getHeader("If-Range") == "\"v1\"" 
             }
         )
+    }
+
+    @Test
+    fun queueRetryResumesInterruptedTransferFromDurableCheckpoint() = runBlocking {
+        val payload = "abcdefghij".repeat(60_000)
+        val segmentRequestCount = AtomicInteger(0)
+        var resumedRangeStart = -1L
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/600000", "a")
+                    "bytes=0-599999" -> {
+                        if (segmentRequestCount.incrementAndGet() == 1) {
+                            MockResponse()
+                                .setResponseCode(206)
+                                .setHeader("Content-Range", "bytes 0-599999/600000")
+                                .setHeader("ETag", "\\\"v1\\\"")
+                                .setBody(payload.substring(0, 300_000))
+                                .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+                        } else {
+                            MockResponse().setResponseCode(500)
+                        }
+                    }
+                    else -> {
+                        val match = Regex("bytes=(\\\\d+)-599999").matchEntire(
+                            request.getHeader("Range").orEmpty()
+                        )
+                        if (match != null && segmentRequestCount.get() == 1) {
+                            resumedRangeStart = match.groupValues[1].toLong()
+                            partial(
+                                "bytes ${'
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.getHeader("Range")) {
+                    "bytes=0-0" -> partial("bytes 0-0/10", "a")
+                    else -> MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-9/10")
+                        .setHeader("ETag", "\"v1\"")
+                        .setBody("abcdefghij")
+                        .setBodyDelay(5, TimeUnit.SECONDS)
+                }
+            }
+        }
+
+        val job = async { engine.download(download(), requestedConnections = 1) }
+        assertNotNull(withContext(Dispatchers.IO) {
+            server.takeRequest(10, TimeUnit.SECONDS)
+        })
+        assertNotNull(withContext(Dispatchers.IO) {
+            server.takeRequest(10, TimeUnit.SECONDS)
+        })
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
+    }
+
+    private fun download() = DownloadEntity(
+        id = DOWNLOAD_ID,
+        url = server.url("/file").toString(),
+        fileName = "engine-result.bin"
+    )
+
+    private fun partial(contentRange: String, body: String) = MockResponse()
+        .setResponseCode(206)
+        .setHeader("Content-Range", contentRange)
+        .setHeader("ETag", "\"v1\"")
+        .setBody(body)
+
+    private fun full(body: String) = MockResponse()
+        .setResponseCode(200)
+        .setHeader("ETag", "\"v1\"")
+        .setBody(body)
+
+    companion object {
+        private const val DOWNLOAD_ID = 42L
+    }
+}
+}{resumedRangeStart}-599999/600000",
+                                payload.substring(resumedRangeStart.toInt())
+                            )
+                        } else {
+                            MockResponse().setResponseCode(400)
+                        }
+                    }
+                }
+            }
+        }
+
+        val controller = mockk<DownloadController>()
+        coEvery { controller.acquireNextDownload() } returnsMany listOf(download(), null)
+        coEvery { controller.isDownloadRunning(DOWNLOAD_ID) } returns true
+        coEvery { controller.finishDownload(any(), any(), any()) } just Runs
+        coEvery { controller.releaseDownloadSlot(DOWNLOAD_ID) } just Runs
+        val settingsStore = mockk<DownloadSettingsStore>()
+        every { settingsStore.settings } returns flowOf(DownloadSettings())
+
+        DownloadQueueRunner(controller, engine, settingsStore).run()
+
+        val published = storage.findPublished(download(), DOWNLOAD_ID)
+        assertNotNull(published)
+        assertArrayEquals(payload.toByteArray(), published!!.readBytes())
+        assertTrue("Retry must resume after a durable checkpoint", resumedRangeStart > 0L)
+        assertTrue("Resume must not skip uncheckpointed bytes", resumedRangeStart < 300_000L)
+        assertEquals(4, server.requestCount)
+        assertEquals(600_000L, rows.single().downloadedBytes)
+        assertTrue(rows.single().isCompleted)
+        coVerify(exactly = 1) {
+            controller.finishDownload(DOWNLOAD_ID, DownloadEntity.STATUS_COMPLETED, null)
+        }
+        coVerify(exactly = 1) { controller.releaseDownloadSlot(DOWNLOAD_ID) }
     }
 
     @Test
