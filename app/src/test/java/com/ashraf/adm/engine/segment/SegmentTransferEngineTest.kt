@@ -89,6 +89,11 @@ class SegmentTransferEngineTest {
                 }
             }
         }
+        coEvery { dao.getDownload(DOWNLOAD_ID) } returns DownloadEntity(
+            id = DOWNLOAD_ID,
+            url = server.url("/file").toString(),
+            fileName = "engine-result.bin"
+        )
         coEvery { dao.updateDownload(any()) } returns Unit
         coEvery {
             dao.updateDownloadMetadata(
@@ -586,6 +591,61 @@ class SegmentTransferEngineTest {
             controller.finishDownload(DOWNLOAD_ID, DownloadEntity.STATUS_COMPLETED, null)
         }
         coVerify(exactly = 1) { controller.releaseDownloadSlot(DOWNLOAD_ID) }
+    }
+
+    @Test
+    fun truncatedParallelSegmentFallsBackToSequentialAndKeepsCheckpoints() = runBlocking {
+        val firstPart = "A".repeat(300_000)
+        val secondPart = "B".repeat(300_000)
+        val payload = firstPart + secondPart
+        val firstPartAttempts = AtomicInteger(0)
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val range = request.getHeader("Range")
+                if (range == "bytes=0-0") {
+                    return partial("bytes 0-0/600000", "A")
+                }
+
+                val match = Regex("bytes=(\\d+)-(\\d+)").matchEntire(range.orEmpty())
+                    ?: return MockResponse().setResponseCode(400)
+                val start = match.groupValues[1].toInt()
+                val end = match.groupValues[2].toInt()
+
+                if (start == 0 && firstPartAttempts.getAndIncrement() == 0) {
+                    // Deliberately end the first range early after enough bytes
+                    // for at least one durable checkpoint.
+                    return MockResponse()
+                        .setResponseCode(206)
+                        .setHeader("Content-Range", "bytes 0-299999/600000")
+                        .setHeader("ETag", "\\"v1\\"")
+                        .setBody(firstPart.substring(0, 270_000))
+                }
+
+                return MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Range", "bytes $start-$end/600000")
+                    .setHeader("ETag", "\\"v1\\"")
+                    .setBody(payload.substring(start, end + 1))
+            }
+        }
+
+        val result = engine.download(download(), requestedConnections = 2)
+
+        assertArrayEquals(payload.toByteArray(), result.readBytes())
+        assertEquals(600_000L, rows.sumOf { it.downloadedBytes })
+        assertTrue(rows.all { it.isCompleted })
+        assertTrue(
+            (0 until server.requestCount)
+                .map { server.takeRequest() }
+                .any { it.getHeader("Range") == "bytes=262144-299999" }
+        )
+        coVerify(atLeast = 1) {
+            dao.updateDownloadMetadata(
+                DOWNLOAD_ID, 600_000L, true, "\\"v1\\"", null,
+                any(), any(), 1, any()
+            )
+        }
     }
 
     @Test
