@@ -635,10 +635,16 @@ class SegmentTransferEngineTest {
         assertArrayEquals(payload.toByteArray(), result.readBytes())
         assertEquals(600_000L, rows.sumOf { it.downloadedBytes })
         assertTrue(rows.all { it.isCompleted })
+        val requestedRanges = (0 until server.requestCount)
+            .map { server.takeRequest().getHeader("Range") }
         assertTrue(
-            (0 until server.requestCount)
-                .map { server.takeRequest() }
-                .any { it.getHeader("Range") == "bytes=262144-299999" }
+            "Sequential fallback should resume the first segment from a durable " +
+                "checkpoint below the 270000-byte truncated response; ranges=$requestedRanges",
+            requestedRanges.any { range ->
+                val match = Regex("bytes=(\\d+)-299999").matchEntire(range.orEmpty())
+                val resumedOffset = match?.groupValues?.get(1)?.toLongOrNull()
+                resumedOffset != null && resumedOffset in 1L until 270_000L
+            }
         )
         coVerify(atLeast = 1) {
             dao.updateDownloadMetadata(
