@@ -7,6 +7,9 @@ import kotlinx.coroutines.CancellationException
 import com.ashraf.adm.data.repository.DownloadRepository
 import com.ashraf.adm.data.entity.DownloadEntity
 import com.ashraf.adm.data.database.DownloadDatabaseProvider
+import com.ashraf.adm.engine.storage.DownloadStorage
+import com.ashraf.adm.engine.storage.StorageDirectories
+import com.ashraf.adm.engine.storage.StorageResolver
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +72,9 @@ private fun AdmHomeScreen() {
     val downloadDao = remember(downloadContext) {
         DownloadDatabaseProvider.getDatabase(downloadContext).downloadDao()
     }
+    val downloadStorage = remember(downloadContext) {
+        DownloadStorage(StorageResolver(StorageDirectories.create(downloadContext)))
+    }
     val downloads by downloadDao.observeAllDownloads()
         .collectAsState(initial = emptyList())
 
@@ -130,6 +136,27 @@ private fun AdmHomeScreen() {
                 job.cancel(CancellationException("Cancelled by user"))
             } else {
                 downloadDao.cancelIfPending(id)
+            }
+        }
+    }
+
+    fun deleteItem(id: Long) {
+        downloadScope.launch {
+            try {
+                val job = ActiveDownloadRegistry.requestStop(
+                    id, DownloadEntity.STATUS_CANCELLED
+                )
+                if (job != null) {
+                    job.cancel(CancellationException("Download deleted by user"))
+                    job.join()
+                } else {
+                    downloadDao.cancelIfPending(id)
+                }
+                downloadDao.deleteDownload(id)
+                downloadStorage.deleteDownloadStagingFiles(id)
+                message = "Download #$id deleted"
+            } catch (error: Exception) {
+                message = "Could not delete download: ${error.message}"
             }
         }
     }
@@ -484,7 +511,8 @@ private fun AdmHomeScreen() {
                             onPause = { pauseItem(download.id) },
                             onResume = { resumeItem(download.id) },
                             onRetry = { retryItem(download.id) },
-                            onCancel = { cancelItem(download.id) }
+                            onCancel = { cancelItem(download.id) },
+                            onDelete = { deleteItem(download.id) }
                         )
                     }
                 }
@@ -500,7 +528,8 @@ private fun DownloadListItem(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRetry: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val progress = if (download.totalBytes > 0L) {
         (download.downloadedBytes.toFloat() / download.totalBytes.toFloat())
@@ -621,6 +650,10 @@ private fun DownloadListItem(
                     modifier = Modifier.weight(1f)
                 ) { Text("Cancel") }
             }
+            OutlinedButton(
+                onClick = onDelete,
+                modifier = Modifier.weight(1f)
+            ) { Text("Delete") }
         }
     }
 }
